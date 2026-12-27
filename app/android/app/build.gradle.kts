@@ -5,6 +5,11 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+val keystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+val keyAliasName = System.getenv("ANDROID_KEY_ALIAS")
+val keyPasswordValue = System.getenv("ANDROID_KEY_PASSWORD")
+
 android {
     namespace = "com.example.system_dictation"
     compileSdk = flutter.compileSdkVersion
@@ -30,11 +35,26 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (!keystorePath.isNullOrBlank()) {
+            require(!keystorePassword.isNullOrBlank()) { "ANDROID_KEYSTORE_PASSWORD is required" }
+            require(!keyAliasName.isNullOrBlank()) { "ANDROID_KEY_ALIAS is required" }
+            require(!keyPasswordValue.isNullOrBlank()) { "ANDROID_KEY_PASSWORD is required" }
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = keystorePassword
+                keyAlias = keyAliasName
+                keyPassword = keyPasswordValue
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // CI provides the stable key. Without it, debug signing keeps local
+            // builds working, but those APKs cannot update a CI build.
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug")
         }
     }
 }

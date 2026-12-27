@@ -63,6 +63,16 @@ jobs:
           mkdir -p app/android/app/src/main/jniLibs/arm64-v8a
           cp target/aarch64-linux-android/release/libdictation.so app/android/app/src/main/jniLibs/arm64-v8a/
 
+      - name: Decode signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "ANDROID_KEYSTORE_BASE64 secret is missing" >&2
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/app/android/app/release.jks"
+
       - name: Flutter pub get
         working-directory: app
         env:
@@ -71,6 +81,11 @@ jobs:
 
       - name: Build APK
         working-directory: app
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/app/android/app/release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: flutter build apk --release
 
       - name: Upload APK
