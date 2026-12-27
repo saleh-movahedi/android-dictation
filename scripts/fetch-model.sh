@@ -6,7 +6,7 @@ set -euo pipefail
 pack="${1:-fa}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 dir="$root/models"
-base="https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models"
+base="https://raw.githubusercontent.com/saleh-movahedi/android-dictation/models"
 mkdir -p "$dir"
 
 fetch() {

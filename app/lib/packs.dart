@@ -71,4 +71,4 @@ const langNames = <String, String>{
 String langLabel(String code) => langNames[code] ?? code;
 
 const sharedOnly = ['silero_vad.onnx', 'tinypar.tpar', 'tinylid.bin'];
-const modelBase = 'https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models';
+const modelBase = 'https://raw.githubusercontent.com/saleh-movahedi/android-dictation/models';

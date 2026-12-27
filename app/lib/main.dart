@@ -571,7 +571,7 @@ class _ModelsViewState extends State<ModelsView> {
             style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
         const SizedBox(height: 6),
         const Text(
-          'مدل‌ها از Hugging Face دانلود می‌شوند (مدل رسمی Telegram Messenger). هر بسته یک بار دانلود می‌شود.',
+          'مدل‌ها از GitHub دانلود می‌شوند (مدل رسمی Telegram Messenger). هر بسته یک بار دانلود می‌شود.',
           style: TextStyle(color: Color(0xFF9AA7B5)),
         ),
         const SizedBox(height: 18),
