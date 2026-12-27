@@ -555,7 +555,9 @@ class _DictateViewState extends State<DictateView> {
                   child: Text(
                     Platform.isAndroid
                         ? 'برای دیکته در هر برنامه‌ای، از تنظیمات این برنامه را به‌عنوان کیبورد گوشی فعال کنید و در کیبورد دکمهٔ میکروفون را بزنید.'
-                        : 'میان‌بر Super+Alt+D از صفحهٔ تنظیمات نصب می‌شود. متن در کلیپ‌بورد کپی می‌شود؛ با Ctrl+V در هر برنامه‌ای بچسبانید.',
+                        : Platform.isLinux
+                            ? 'میان‌بر Super+Alt+D از صفحهٔ تنظیمات نصب می‌شود. متن در کلیپ‌بورد کپی می‌شود؛ با Ctrl+V در هر برنامه‌ای بچسبانید.'
+                            : 'متن پس از توقف به‌طور خودکار در کلیپ‌بورد کپی می‌شود؛ با Ctrl+V در هر برنامه‌ای بچسبانید.',
                     style: TextStyle(
                         fontSize: 12,
                         color: Colors.white.withValues(alpha: 0.45)),
@@ -1199,7 +1201,7 @@ class SettingsView extends StatelessWidget {
         const SizedBox(height: 16),
         if (Platform.isAndroid)
           const AndroidKeyboardCard()
-        else
+        else if (Platform.isLinux)
           Card(
             child: Padding(
               padding: const EdgeInsets.all(18),

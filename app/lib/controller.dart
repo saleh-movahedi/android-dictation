@@ -57,6 +57,9 @@ class DictationController extends ChangeNotifier {
 
   String get lang => store.settings.lang;
 
+  /// Android and Windows capture audio in Dart and push it into the engine.
+  bool get _pushMic => Platform.isAndroid || Platform.isWindows;
+
   void refresh() => notifyListeners();
 
   Pack? installedPackFor(String code) {
@@ -124,7 +127,7 @@ class DictationController extends ChangeNotifier {
     _messages = messages;
     _readyCompleter = Completer<void>();
     try {
-      if (Platform.isAndroid) {
+      if (_pushMic) {
         _worker = await Isolate.spawn(_androidWorker, <Object>[
           _engine.address,
           libPath,
@@ -151,7 +154,7 @@ class DictationController extends ChangeNotifier {
       await _readyCompleter!.future.timeout(const Duration(seconds: 10));
     } catch (_) {}
 
-    if (Platform.isAndroid) {
+    if (_pushMic) {
       final ok = await _startAndroidRecorder();
       if (!ok) {
         recording = false;
@@ -222,7 +225,7 @@ class DictationController extends ChangeNotifier {
           if (store.settings.autoCopy || _viaShortcut) {
             Clipboard.setData(ClipboardData(text: committed));
           }
-          if (_viaShortcut && !Platform.isAndroid) {
+          if (_viaShortcut && Platform.isLinux) {
             Process.run('notify-send', [
               '-a',
               'دیکته',

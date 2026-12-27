@@ -31,16 +31,19 @@ typedef _LastErrorDart = Pointer<Utf8> Function();
 String findLibrary() {
   final fromEnv = Platform.environment['DICTATION_LIB'];
   if (fromEnv != null && File(fromEnv).existsSync()) return fromEnv;
+  final exeDir = File(Platform.resolvedExecutable).parent.path;
+  final windows = Platform.isWindows;
+  final fileName = windows ? 'dictation.dll' : 'libdictation.so';
   final candidates = <String>[
-    '${File(Platform.resolvedExecutable).parent.path}/lib/libdictation.so',
-    '${File(Platform.resolvedExecutable).parent.path}/libdictation.so',
-    '${Directory.current.path}/target/release/libdictation.so',
-    '${Directory.current.path}/../target/release/libdictation.so',
+    '$exeDir/lib/$fileName',
+    '$exeDir/$fileName',
+    '${Directory.current.path}/target/release/$fileName',
+    '${Directory.current.path}/../target/release/$fileName',
   ];
   for (final p in candidates) {
     if (File(p).existsSync()) return File(p).absolute.path;
   }
-  return 'libdictation.so';
+  return fileName;
 }
 
 class DictationApi {
