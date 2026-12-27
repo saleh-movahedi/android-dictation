@@ -1,10 +1,13 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
+
 /// Simple local log file: `<data dir>/logs/app.log`.
 /// Old log is rotated to `app.log.1` when the file passes 512 KB.
 class AppLog {
   static String? _dir;
   static const int _maxBytes = 512 * 1024;
+  static const MethodChannel _logcat = MethodChannel('system_dictation/log');
 
   static void init(String dataDir) {
     _dir = '$dataDir/logs';
@@ -38,9 +41,23 @@ class AppLog {
     } catch (_) {
       // Logging must never break the app.
     }
+    final line = StringBuffer('$level/$tag: $message');
+    if (error != null) line.write(' ($error)');
+    if (stack != null) line.write('\n$stack');
     try {
       stdout.write('$level/$tag: $message${error == null ? '' : ' ($error)'}\n');
     } catch (_) {}
+    // Android logcat: read with `adb logcat -s Dictation`.
+    if (Platform.isAndroid) {
+      try {
+        _logcat
+            .invokeMethod<void>('log', {
+              'level': level,
+              'message': line.toString(),
+            })
+            .then((_) {}, onError: (_) {});
+      } catch (_) {}
+    }
   }
 
   /// Last log content, oldest part first, limited to about 64 KB.
