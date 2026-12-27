@@ -1,0 +1,12 @@
+/target
+/models/*.gz
+/models/*.part
+/models/fa.tzf
+/models/silero_vad.onnx
+/models/tinypar.tpar
+/models/tinylid.bin
+/app/build
+/app/.dart_tool
+/app/.flutter-plugins-dependencies
+/app/linux/flutter/ephemeral
+/app/*.iml

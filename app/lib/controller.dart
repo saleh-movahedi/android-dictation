@@ -1,0 +1,272 @@
+import 'dart:async';
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+import 'api.dart';
+import 'packs.dart';
+import 'store.dart';
+
+/// Owns the Rust engine and one live recording at a time.
+class DictationController extends ChangeNotifier {
+  final AppStore store;
+  final ModelRepo repo;
+  final String libPath;
+  final String modelsDir;
+
+  DictationController({
+    required this.store,
+    required this.repo,
+    required this.libPath,
+    required this.modelsDir,
+  });
+
+  DictationApi? _api;
+  Pointer<Void> _engine = nullptr;
+  String? _engineLang;
+  bool loading = false;
+  bool recording = false;
+  bool preparing = false;
+  String committed = '';
+  String partial = '';
+  String? error;
+
+  /// Final text plus the current unfinished guess.
+  String get text {
+    if (partial.isEmpty) return committed;
+    if (committed.isEmpty) return partial;
+    return '$committed $partial';
+  }
+
+  Isolate? _worker;
+  ReceivePort? _messages;
+  ReceivePort? _exit;
+  SendPort? _commands;
+  Completer<void>? _stopCompleter;
+  bool _viaShortcut = false;
+
+  String get lang => store.settings.lang;
+
+  void refresh() => notifyListeners();
+
+  Pack? installedPackFor(String code) {
+    for (final p in repo.installedPacks) {
+      if (p.languages.contains(code)) return p;
+    }
+    return null;
+  }
+
+
+
+  Future<void> setLanguage(String code) async {
+    if (recording) return;
+    store.settings.lang = code;
+    store.saveSettings();
+    _engineLang = null;
+    _freeEngine();
+    notifyListeners();
+  }
+
+  Future<void> toggle({bool viaShortcut = false}) async {
+    if (recording) {
+      _viaShortcut = viaShortcut;
+      await stop();
+    } else {
+      _viaShortcut = viaShortcut;
+      await start();
+    }
+  }
+
+  Future<void> start() async {
+    if (recording || loading || preparing) return;
+    final pack = installedPackFor(lang);
+    if (pack == null) {
+      error = 'مدل زبان انتخاب‌شده نصب نیست. از صفحهٔ زبان‌ها دانلود کنید.';
+      notifyListeners();
+      return;
+    }
+    error = null;
+    committed = '';
+    partial = '';
+    notifyListeners();
+    if (_engine == nullptr || _engineLang != lang) {
+      loading = true;
+      notifyListeners();
+      try {
+        final addr = await loadEngineInIsolate(
+            libPath, modelsDir, lang,
+            beam: 4, para: true);
+        _engine = Pointer<Void>.fromAddress(addr);
+        _engineLang = lang;
+      } catch (e) {
+        error = e.toString().replaceFirst('Exception: ', '');
+        loading = false;
+        notifyListeners();
+        return;
+      }
+      loading = false;
+    }
+
+    preparing = true;
+    notifyListeners();
+    final messages = ReceivePort();
+    _messages = messages;
+    try {
+      _worker = await Isolate.spawn(_liveWorker, <Object>[
+        _engine.address,
+        libPath,
+        messages.sendPort,
+      ]);
+    } catch (e) {
+      error = 'شروع ضبط ناموفق بود: $e';
+      preparing = false;
+      messages.close();
+      notifyListeners();
+      return;
+    }
+    messages.listen(_onWorkerMessage);
+    recording = true;
+    preparing = false;
+    notifyListeners();
+  }
+
+  Future<void> stop() async {
+    if (_stopCompleter != null) {
+      await _stopCompleter!.future;
+      return;
+    }
+    _stopCompleter = Completer<void>();
+    _commands?.send('stop');
+    try {
+      await _stopCompleter!.future.timeout(const Duration(seconds: 6));
+    } catch (_) {
+      // The worker did not answer in time; force a reset.
+      recording = false;
+      _cleanupWorker();
+      committed = '';
+      partial = '';
+      notifyListeners();
+    }
+    _stopCompleter = null;
+  }
+
+  void _onWorkerMessage(dynamic msg) {
+    if (msg is! List) return;
+    final kind = msg[0] as String;
+    switch (kind) {
+      case 'ready':
+        _commands = msg[1] as SendPort;
+      case 'state':
+        committed = msg[1] as String;
+        partial = msg[2] as String;
+        notifyListeners();
+      case 'error':
+        error = msg[1] as String;
+        recording = false;
+        _stopCompleter?.complete();
+        _cleanupWorker();
+        notifyListeners();
+      case 'done':
+        final finalText = (msg[1] as String).trim();
+        committed = finalText;
+        partial = '';
+        recording = false;
+        _stopCompleter?.complete();
+        _cleanupWorker();
+        if (finalText.isNotEmpty) {
+          store.addHistory(finalText);
+          if (store.settings.autoCopy || _viaShortcut) {
+            Clipboard.setData(ClipboardData(text: finalText));
+          }
+          if (_viaShortcut) {
+            Process.run('notify-send', [
+              '-a',
+              'دیکته',
+              'متن آماده است',
+              'در برنامهٔ فعال Ctrl+V را بزنید',
+            ]).catchError((_) => ProcessResult(0, 0, '', ''));
+          }
+        }
+        _viaShortcut = false;
+        notifyListeners();
+    }
+  }
+
+  void _cleanupWorker() {
+    _worker?.kill(priority: Isolate.immediate);
+    _worker = null;
+    _messages?.close();
+    _messages = null;
+    _exit?.close();
+    _exit = null;
+    _commands = null;
+  }
+
+  /// Only allowed while not recording: the running session owns the text.
+  void clearText() {
+    if (recording) return;
+    committed = '';
+    partial = '';
+    notifyListeners();
+  }
+
+  void _freeEngine() {
+    if (_engine != nullptr) {
+      _api ??= DictationApi.open(libPath);
+      _api!.freeEngine(_engine);
+      _engine = nullptr;
+    }
+  }
+
+  @override
+  void dispose() {
+    _commands?.send('stop');
+    _cleanupWorker();
+    _freeEngine();
+    super.dispose();
+  }
+}
+
+/// Runs the microphone session in its own isolate so the UI stays responsive.
+Future<void> _liveWorker(List<Object> args) async {
+  final engineAddr = args[0] as int;
+  final libPath = args[1] as String;
+  final out = args[2] as SendPort;
+  final api = DictationApi.open(libPath);
+  final commands = ReceivePort();
+  var stop = false;
+  commands.listen((m) {
+    if (m == 'stop') stop = true;
+  });
+  out.send(['ready', commands.sendPort]);
+
+  final session = api.startSession(Pointer<Void>.fromAddress(engineAddr));
+  if (session == nullptr) {
+    out.send(['error', api.lastError()]);
+    commands.close();
+    return;
+  }
+  var last = '';
+  while (!stop) {
+    final state = api.poll(session);
+    if (state == null) {
+      out.send(['error', api.lastError()]);
+      break;
+    }
+    final committed = state[0];
+    final partial = state[1];
+    if ('$committed\u001f$partial' != last) {
+      last = '$committed\u001f$partial';
+      out.send(['state', committed, partial]);
+    }
+    // Let the isolate deliver the stop message while polling.
+    await Future<void>.delayed(Duration.zero);
+  }
+  final finalText = api.stopSession(session) ?? last;
+  api.freeSession(session);
+  out.send(['done', finalText]);
+  commands.close();
+}

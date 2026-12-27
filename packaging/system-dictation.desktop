@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=دیکته
+Name[en]=Dictation
+Comment=دیکتهٔ آفلاین فارسی
+Comment[en]=Offline Persian dictation
+Exec=/opt/system-dictation/system_dictation
+Icon=system-dictation
+Terminal=false
+Categories=Utility;AudioVideo;
+Keywords=dictation;speech;stt;offline;
+StartupNotify=true

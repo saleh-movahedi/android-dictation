@@ -1,0 +1,21 @@
+[package]
+name = "system-dictation"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Offline speech-to-text dictation on tinyasr (Linux first, cross-platform design)"
+
+[lib]
+name = "dictation"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "dictate"
+path = "src/main.rs"
+
+[dependencies]
+tinyasr = { path = "vendor/tinyasr" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"

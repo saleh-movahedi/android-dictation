@@ -1,0 +1,1034 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'api.dart';
+import 'controller.dart';
+import 'packs.dart';
+import 'store.dart';
+import 'text_controller.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final store = AppStore(dataDirPath())..load();
+  final repo = ModelRepo(modelsDirPath());
+  final controller = DictationController(
+    store: store,
+    repo: repo,
+    libPath: findLibrary(),
+    modelsDir: modelsDirPath(),
+  );
+  await startSocketServer(controller);
+  runApp(DictationApp(controller: controller));
+}
+
+/// The global shortcut runs `dictate toggle`, which sends one line here.
+Future<void> startSocketServer(DictationController controller) async {
+  final dir =
+      Platform.environment['XDG_RUNTIME_DIR'] ?? Directory.systemTemp.path;
+  final path = '$dir/system-dictation.sock';
+  try {
+    final old = File(path);
+    if (old.existsSync()) old.deleteSync();
+  } catch (_) {}
+  try {
+    final server = await ServerSocket.bind(
+        InternetAddress(path, type: InternetAddressType.unix), 0);
+    server.listen((socket) {
+      socket.write('ok\n');
+      socket.close();
+      unawaited(controller.toggle(viaShortcut: true));
+    });
+  } catch (_) {
+    // The app still works without the global shortcut.
+  }
+}
+
+class DictationApp extends StatelessWidget {
+  final DictationController controller;
+  const DictationApp({super.key, required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    const seed = Color(0xFF2DD4A7);
+    final theme = ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.dark,
+      fontFamily: 'Vazirmatn',
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: seed,
+        brightness: Brightness.dark,
+        surface: const Color(0xFF131820),
+      ),
+      scaffoldBackgroundColor: const Color(0xFF0C1015),
+      cardTheme: CardThemeData(
+        color: const Color(0xFF151B24),
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: Color(0xFF222B36)),
+        ),
+      ),
+      snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
+    );
+    return MaterialApp(
+      title: 'دیکته',
+      debugShowCheckedModeBanner: false,
+      theme: theme,
+      builder: (context, child) =>
+          Directionality(textDirection: TextDirection.rtl, child: child!),
+      home: HomePage(controller: controller),
+    );
+  }
+}
+
+class HomePage extends StatefulWidget {
+  final DictationController controller;
+  const HomePage({super.key, required this.controller});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  int _index = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = widget.controller;
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, _) {
+        final pages = <Widget>[
+          DictateView(
+              controller: controller,
+              onOpenModels: () => setState(() => _index = 1)),
+          ModelsView(controller: controller),
+          HistoryView(controller: controller),
+          SettingsView(controller: controller),
+        ];
+        return Scaffold(
+          body: SafeArea(
+            child: Row(
+              children: [
+                Expanded(child: pages[_index]),
+                NavigationRail(
+                  backgroundColor: const Color(0xFF0F141B),
+                  selectedIndex: _index,
+                  onDestinationSelected: (i) => setState(() => _index = i),
+                  labelType: NavigationRailLabelType.all,
+                  leading: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 18),
+                    child: Column(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [Color(0xFF2DD4A7), Color(0xFF0EA5E9)],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                            borderRadius: BorderRadius.circular(13),
+                          ),
+                          child: const Icon(Icons.graphic_eq,
+                              color: Color(0xFF06121C)),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text('دیکته',
+                            style: TextStyle(fontWeight: FontWeight.w700)),
+                      ],
+                    ),
+                  ),
+                  destinations: const [
+                    NavigationRailDestination(
+                      icon: Icon(Icons.mic_none),
+                      selectedIcon: Icon(Icons.mic),
+                      label: Text('دیکته'),
+                    ),
+                    NavigationRailDestination(
+                      icon: Icon(Icons.cloud_download_outlined),
+                      selectedIcon: Icon(Icons.cloud_download),
+                      label: Text('زبان‌ها'),
+                    ),
+                    NavigationRailDestination(
+                      icon: Icon(Icons.history),
+                      label: Text('تاریخچه'),
+                    ),
+                    NavigationRailDestination(
+                      icon: Icon(Icons.tune),
+                      label: Text('تنظیمات'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class DictateView extends StatefulWidget {
+  final DictationController controller;
+  final VoidCallback onOpenModels;
+  const DictateView(
+      {super.key, required this.controller, required this.onOpenModels});
+
+  @override
+  State<DictateView> createState() => _DictateViewState();
+}
+
+class _DictateViewState extends State<DictateView> {
+  final DictationEditingController _text = DictationEditingController();
+  String _applied = '';
+  bool _wasRecording = false;
+
+  DictationController get c => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    c.addListener(_sync);
+    _apply(force: true);
+  }
+
+  @override
+  void dispose() {
+    c.removeListener(_sync);
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _sync() {
+    _apply();
+    if (mounted) setState(() {});
+  }
+
+  void _apply({bool force = false}) {
+    final desired = c.text;
+    if (force || desired != _applied || c.recording != _wasRecording) {
+      final committed = c.committed.length;
+      final len = c.recording
+          ? (committed > desired.length ? desired.length : committed)
+          : desired.length;
+      _text.value = TextEditingValue(
+        text: desired,
+        selection: TextSelection.collapsed(offset: desired.length),
+      );
+      _text.committedLength = len;
+      _applied = desired;
+      _wasRecording = c.recording;
+    }
+  }
+
+  void _clear() {
+    if (c.recording) return;
+    c.clearText();
+    _text.clear();
+    _applied = '';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final busy = c.loading || c.preparing;
+    final installed = c.installedPackFor(c.lang);
+    final status = c.recording
+        ? 'در حال ضبط… برای پایان روی دکمه بزنید'
+        : busy
+            ? 'در حال آماده‌سازی مدل…'
+            : 'برای شروع دیکته روی دکمه بزنید';
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 760),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(28, 22, 28, 28),
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text('دیکتهٔ آفلاین',
+                      style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+                ),
+                _Chip(
+                  icon: installed == null ? Icons.error_outline : Icons.offline_bolt,
+                  text: installed == null
+                      ? 'مدل نصب نیست'
+                      : '${langLabel(c.lang)} • آفلاین',
+                  color: installed == null
+                      ? const Color(0xFFFFB86B)
+                      : const Color(0xFF2DD4A7),
+                ),
+              ],
+            ),
+            const SizedBox(height: 30),
+            Center(
+              child: _MicButton(
+                recording: c.recording,
+                busy: busy,
+                enabled: installed != null,
+                onTap: () => c.recording ? c.stop() : c.start(),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Center(
+              child: Text(status,
+                  style: const TextStyle(color: Color(0xFF9AA7B5), fontSize: 15)),
+            ),
+            if (c.error != null) ...[
+              const SizedBox(height: 18),
+              _ErrorCard(text: c.error!),
+            ],
+            if (installed == null) ...[
+              const SizedBox(height: 18),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.download_for_offline_outlined,
+                          color: Color(0xFF2DD4A7)),
+                      const SizedBox(width: 12),
+                      const Expanded(
+                        child: Text(
+                            'برای شروع، یک بستهٔ زبان را دانلود کنید. دانلود یک بار انجام می‌شود و بعد از آن بدون اینترنت کار می‌کند.'),
+                      ),
+                      const SizedBox(width: 12),
+                      FilledButton(
+                          onPressed: widget.onOpenModels, child: const Text('زبان‌ها')),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 22),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text('متن',
+                              style: TextStyle(
+                                  fontSize: 15, fontWeight: FontWeight.w700)),
+                        ),
+                        if (_text.text.isNotEmpty)
+                          IconButton(
+                            tooltip: 'کپی',
+                            icon: const Icon(Icons.copy_all_outlined),
+                            onPressed: () {
+                              Clipboard.setData(ClipboardData(text: _text.text));
+                              _toast(context, 'متن کپی شد');
+                            },
+                          ),
+                        IconButton(
+                          tooltip: c.recording
+                              ? 'در حین ضبط نمی‌شود پاک کرد'
+                              : 'پاک کردن',
+                          icon: const Icon(Icons.delete_outline),
+                          onPressed: c.recording || _text.text.isEmpty ? null : _clear,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      constraints: const BoxConstraints(minHeight: 190),
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0E131A),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: const Color(0xFF1F2833)),
+                      ),
+                      child: TextField(
+                        controller: _text,
+                        readOnly: c.recording,
+                        maxLines: null,
+                        minLines: 5,
+                        textAlign: TextAlign.right,
+                        textDirection: TextDirection.rtl,
+                        keyboardType: TextInputType.multiline,
+                        cursorColor: const Color(0xFF2DD4A7),
+                        style: const TextStyle(
+                          fontSize: 19,
+                          height: 1.9,
+                          color: Color(0xFFE9F0F7),
+                          fontFamily: 'Vazirmatn',
+                        ),
+                        decoration: const InputDecoration(
+                          hintText: 'متن شما این‌جا می‌آید…',
+                          hintStyle: TextStyle(color: Color(0xFF5B6775)),
+                          border: InputBorder.none,
+                          isDense: true,
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        if (c.recording) ...[
+                          const _Dot(color: Color(0xFFE9F0F7)),
+                          const SizedBox(width: 5),
+                          const Text('نهایی',
+                              style: TextStyle(
+                                  fontSize: 11.5, color: Color(0xFF8C99A8))),
+                          const SizedBox(width: 14),
+                          const _Dot(color: Color(0xFFF2B45C)),
+                          const SizedBox(width: 5),
+                          const Text('در حال پردازش',
+                              style: TextStyle(
+                                  fontSize: 11.5, color: Color(0xFF8C99A8))),
+                          const Spacer(),
+                        ] else
+                          const Spacer(),
+                        Text(
+                          'متن قابل ویرایش است؛ هر جای آن می‌توانید تایپ کنید.',
+                          style: TextStyle(
+                              fontSize: 11.5,
+                              color: Colors.white.withValues(alpha: 0.45)),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                const Icon(Icons.bolt, size: 16, color: Color(0xFF5B6775)),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'میان‌بر Super+Alt+D از صفحهٔ تنظیمات نصب می‌شود. متن در کلیپ‌بورد کپی می‌شود؛ با Ctrl+V در هر برنامه‌ای بچسبانید.',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.white.withValues(alpha: 0.45)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Dot extends StatelessWidget {
+  final Color color;
+  const _Dot({required this.color});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      );
+}
+
+class _MicButton extends StatelessWidget {
+  final bool recording;
+  final bool busy;
+  final bool enabled;
+  final VoidCallback onTap;
+  const _MicButton({
+    required this.recording,
+    required this.busy,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        boxShadow: [
+          BoxShadow(
+            color: (recording ? const Color(0xFFFF6B6B) : const Color(0xFF2DD4A7))
+                .withValues(alpha: 0.35),
+            blurRadius: recording ? 55 : 30,
+            spreadRadius: recording ? 14 : 2,
+          ),
+        ],
+      ),
+      child: SizedBox(
+        width: 132,
+        height: 132,
+        child: Material(
+          color: Colors.transparent,
+          shape: const CircleBorder(),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: (!enabled || busy) && !recording ? null : onTap,
+            child: Ink(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  colors: busy
+                      ? [const Color(0xFF334155), const Color(0xFF1E293B)]
+                      : recording
+                          ? [const Color(0xFFFF7A7A), const Color(0xFFE11D48)]
+                          : [const Color(0xFF3EE8B5), const Color(0xFF0EA5E9)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+              ),
+              child: busy
+                  ? const Center(
+                      child: SizedBox(
+                        width: 34,
+                        height: 34,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 3, color: Colors.white70),
+                      ),
+                    )
+                  : Icon(
+                      recording ? Icons.stop_rounded : Icons.mic_rounded,
+                      size: 54,
+                      color: const Color(0xFF06121C),
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class ModelsView extends StatefulWidget {
+  final DictationController controller;
+  const ModelsView({super.key, required this.controller});
+
+  @override
+  State<ModelsView> createState() => _ModelsViewState();
+}
+
+class _ModelsViewState extends State<ModelsView> {
+  final Map<String, double?> _progress = {};
+  final Map<String, String> _status = {};
+  String? _busy;
+
+  Future<void> _download(Pack pack) async {
+    setState(() {
+      _busy = pack.id;
+      _progress[pack.id] = null;
+      _status[pack.id] = 'شروع دانلود…';
+    });
+    try {
+      await widget.controller.repo.downloadPack(pack, (status, p) {
+        if (!mounted) return;
+        setState(() {
+          _status[pack.id] = status;
+          _progress[pack.id] = p;
+        });
+      });
+      if (!mounted) return;
+      setState(() {
+        _progress.remove(pack.id);
+        _status[pack.id] = 'نصب شد';
+      });
+      widget.controller.refresh();
+      if (widget.controller.installedPackFor(widget.controller.lang) == null) {
+        await widget.controller.setLanguage(pack.languages.first);
+      }
+      if (mounted) _toast(context, 'بستهٔ ${pack.label} آماده است');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _progress.remove(pack.id);
+        _status[pack.id] = 'خطا: ${e.toString().replaceFirst('Exception: ', '')}';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final installed = controller.repo.installedPacks;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(28, 22, 28, 28),
+      children: [
+        const Text('بسته‌های زبان',
+            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 6),
+        const Text(
+          'مدل‌ها از Hugging Face دانلود می‌شوند (مدل رسمی Telegram Messenger). هر بسته یک بار دانلود می‌شود.',
+          style: TextStyle(color: Color(0xFF9AA7B5)),
+        ),
+        const SizedBox(height: 18),
+        if (installed.isNotEmpty)
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.check_circle, color: Color(0xFF2DD4A7)),
+              title: Text('نصب‌شده: ${installed.map((p) => p.label).join('، ')}'),
+              subtitle: Text('زبان فعال: ${langLabel(controller.lang)}'),
+            ),
+          ),
+        const SizedBox(height: 10),
+        for (final pack in packs)
+          _PackTile(
+            pack: pack,
+            installed: controller.repo.packInstalled(pack),
+            active: controller.installedPackFor(controller.lang)?.id == pack.id,
+            busy: _busy == pack.id,
+            progress: _progress[pack.id],
+            status: _status[pack.id],
+            onDownload: _busy == null ? () => _download(pack) : null,
+            onPickLanguage: controller.repo.packInstalled(pack)
+                ? () async {
+                    final code = await _pickLanguage(context, pack);
+                    if (code != null) await controller.setLanguage(code);
+                  }
+                : null,
+          ),
+      ],
+    );
+  }
+}
+
+Future<String?> _pickLanguage(BuildContext context, Pack pack) async {
+  if (pack.languages.length <= 1) return pack.languages.first;
+  return showDialog<String>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text('زبان ${pack.label}'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final code in pack.languages)
+            ListTile(
+              title: Text(langLabel(code)),
+              onTap: () => Navigator.pop(context, code),
+            ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _PackTile extends StatelessWidget {
+  final Pack pack;
+  final bool installed;
+  final bool active;
+  final bool busy;
+  final double? progress;
+  final String? status;
+  final VoidCallback? onDownload;
+  final VoidCallback? onPickLanguage;
+
+  const _PackTile({
+    required this.pack,
+    required this.installed,
+    required this.active,
+    required this.busy,
+    required this.progress,
+    required this.status,
+    required this.onDownload,
+    required this.onPickLanguage,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: const Color(0xFF0E131A),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Icon(
+                installed ? Icons.verified : Icons.language,
+                color: installed ? const Color(0xFF2DD4A7) : const Color(0xFF6E7C8C),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(pack.label,
+                          style: const TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.w700)),
+                      if (active) ...[
+                        const SizedBox(width: 8),
+                        const _Chip(
+                            icon: Icons.bolt,
+                            text: 'فعال',
+                            color: Color(0xFF2DD4A7)),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    '${pack.languages.map(langLabel).join('، ')} • ${pack.mb.toStringAsFixed(1)} مگابایت',
+                    style: const TextStyle(
+                        fontSize: 12.5, color: Color(0xFF8C99A8)),
+                  ),
+                  if (status != null) ...[
+                    const SizedBox(height: 8),
+                    Text(status!,
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: status!.startsWith('خطا')
+                                ? const Color(0xFFFF8A8A)
+                                : const Color(0xFF8C99A8))),
+                  ],
+                  if (progress != null) ...[
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        value: progress,
+                        minHeight: 6,
+                        backgroundColor: const Color(0xFF0E131A),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            if (installed)
+              OutlinedButton(
+                onPressed: onPickLanguage,
+                child: Text(active ? 'انتخاب زبان' : 'استفاده'),
+              )
+            else
+              FilledButton.icon(
+                onPressed: busy ? null : onDownload,
+                icon: busy
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.download, size: 18),
+                label: const Text('دانلود'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class HistoryView extends StatelessWidget {
+  final DictationController controller;
+  const HistoryView({super.key, required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final store = controller.store;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(28, 22, 28, 28),
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text('تاریخچه',
+                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+            ),
+            if (store.history.isNotEmpty)
+              TextButton.icon(
+                onPressed: () {
+                  store.clearHistory();
+                  controller.refresh();
+                },
+                icon: const Icon(Icons.delete_sweep_outlined),
+                label: const Text('پاک کردن همه'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (store.history.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 60),
+            child: Center(
+              child: Text('هنوز متنی ثبت نشده است.',
+                  style: TextStyle(color: Color(0xFF7C8998))),
+            ),
+          ),
+        for (final item in store.history)
+          Card(
+            margin: const EdgeInsets.only(bottom: 10),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SelectableText(item.text,
+                            style: const TextStyle(fontSize: 15, height: 1.8)),
+                        const SizedBox(height: 6),
+                        Text(_fmtDate(item.at),
+                            style: const TextStyle(
+                                fontSize: 11.5, color: Color(0xFF6E7C8C))),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'کپی',
+                    icon: const Icon(Icons.copy_outlined, size: 20),
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: item.text));
+                      _toast(context, 'متن کپی شد');
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class SettingsView extends StatelessWidget {
+  final DictationController controller;
+  const SettingsView({super.key, required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final store = controller.store;
+    final installed = controller.repo.installedPacks;
+    final langs = <String>{
+      for (final p in installed) ...p.languages,
+    }.toList();
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(28, 22, 28, 28),
+      children: [
+        const Text('تنظیمات',
+            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 18),
+        Card(
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.translate),
+                title: const Text('زبان دیکته'),
+                subtitle: Text(langs.isEmpty
+                    ? 'هیچ بسته‌ای نصب نیست'
+                    : langLabel(controller.lang)),
+                trailing: DropdownButton<String>(
+                  value: langs.contains(controller.lang) ? controller.lang : null,
+                  hint: const Text('انتخاب'),
+                  items: [
+                    for (final code in langs)
+                      DropdownMenuItem(value: code, child: Text(langLabel(code))),
+                  ],
+                  onChanged: langs.isEmpty
+                      ? null
+                      : (v) {
+                          if (v != null) controller.setLanguage(v);
+                        },
+                ),
+              ),
+              const Divider(height: 1),
+              SwitchListTile(
+                secondary: const Icon(Icons.content_paste_go),
+                title: const Text('کپی خودکار متن'),
+                subtitle: const Text('متن پایانی خودکار در کلیپ‌بورد کپی شود'),
+                value: store.settings.autoCopy,
+                onChanged: (v) {
+                  store.settings.autoCopy = v;
+                  store.saveSettings();
+                  controller.refresh();
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.keyboard_command_key, color: Color(0xFF2DD4A7)),
+                    SizedBox(width: 10),
+                    Text('میان‌بر صفحه‌کلید',
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w700)),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'با نصب میان‌بر، در هر برنامه‌ای Super+Alt+D را بزنید. ضبط شروع می‌شود؛ دوباره بزنید تا تمام شود. متن در کلیپ‌بورد کپی می‌شود و یک اعلان می‌آید.',
+                  style:
+                      TextStyle(color: Color(0xFF9AA7B5), height: 1.8),
+                ),
+                const SizedBox(height: 14),
+                FilledButton.icon(
+                  onPressed: () async {
+                    final ok = await _installShortcut();
+                    if (!context.mounted) return;
+                    _toast(context,
+                        ok ? 'میان‌بر نصب شد: Super+Alt+D' : 'نصب میان‌بر ناموفق بود');
+                  },
+                  icon: const Icon(Icons.add_link),
+                  label: const Text('نصب میان‌بر روی GNOME'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('مسیرها',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 10),
+                _kv('پوشهٔ مدل‌ها', modelsDirPath()),
+                _kv('پوشهٔ داده', dataDirPath()),
+                _kv('کتابخانه', findLibrary()),
+                const SizedBox(height: 6),
+                const Text(
+                  'همه‌چیز روی همین دستگاه اجرا می‌شود. هیچ صدایی به اینترنت فرستاده نمی‌شود.',
+                  style: TextStyle(color: Color(0xFF9AA7B5)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  static Widget _kv(String k, String v) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+                width: 110,
+                child: Text(k, style: const TextStyle(color: Color(0xFF8C99A8)))),
+            Expanded(
+              child: SelectableText(v,
+                  style: const TextStyle(fontSize: 12.5, height: 1.5)),
+            ),
+          ],
+        ),
+      );
+}
+
+Future<bool> _installShortcut() async {
+  const base = 'org.gnome.settings-daemon.plugins.media-keys';
+  const path =
+      '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/system-dictation/';
+  final cli = findCliPath();
+  try {
+    final r = await Process.run('gsettings', ['get', base, 'custom-keybindings']);
+    final current = r.stdout.toString();
+    final entries = RegExp(r"'(/[^']*)'")
+        .allMatches(current)
+        .map((m) => m.group(1)!)
+        .toList();
+    if (!entries.contains(path)) entries.add(path);
+    final arr = '[${entries.map((e) => "'$e'").join(', ')}]';
+    await Process.run('gsettings', ['set', base, 'custom-keybindings', arr]);
+    final schema =
+        'org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:$path';
+    await Process.run('gsettings', ['set', schema, 'name', 'دیکته']);
+    await Process.run('gsettings', ['set', schema, 'command', '$cli toggle']);
+    await Process.run('gsettings', ['set', schema, 'binding', '<Super><Alt>d']);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+class _Chip extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  final Color color;
+  const _Chip({required this.icon, required this.text, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: 5),
+          Text(text,
+              style: TextStyle(
+                  fontSize: 12, color: color, fontWeight: FontWeight.w600)),
+        ],
+      ),
+    );
+  }
+}
+
+class _ErrorCard extends StatelessWidget {
+  final String text;
+  const _ErrorCard({required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0x33FF6B6B),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0x66FF6B6B)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.error_outline, color: Color(0xFFFF9B9B)),
+          const SizedBox(width: 10),
+          Expanded(
+              child: Text(text,
+                  style: const TextStyle(color: Color(0xFFFFC9C9)))),
+        ],
+      ),
+    );
+  }
+}
+
+void _toast(BuildContext context, String text) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(text)));
+}
+
+String _fmtDate(DateTime d) {
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(d.hour)}:${two(d.minute)} • ${two(d.year)}/${two(d.month)}/${two(d.day)}';
+}
