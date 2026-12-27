@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:path_provider/path_provider.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -12,6 +14,10 @@ import 'text_controller.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    final docs = await getApplicationDocumentsDirectory();
+    setDataDirOverride(docs.path);
+  } catch (_) {}
   final store = AppStore(dataDirPath())..load();
   final repo = ModelRepo(modelsDirPath());
   final controller = DictationController(

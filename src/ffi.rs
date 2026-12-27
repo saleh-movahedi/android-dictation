@@ -96,6 +96,44 @@ pub extern "C" fn dictation_start_session(engine: *const Engine) -> *mut LiveSes
 /// Read one audio chunk and return `committed\x1fpartial`. The string must be
 /// freed with `dictation_free_string`.
 #[unsafe(no_mangle)]
+pub extern "C" fn dictation_start_session_no_mic(engine: *const Engine) -> *mut LiveSession {
+    guard(std::ptr::null_mut(), || {
+        if engine.is_null() {
+            return Err("engine is not loaded".into());
+        }
+        let engine = unsafe { &*engine };
+        let s = engine.start_session_no_mic()?;
+        Ok(Box::into_raw(Box::new(s)))
+    })
+}
+
+/// Push `len` f32 samples (16 kHz mono) into a session that has no
+/// microphone of its own. Returns `committed\x1fpartial`.
+#[unsafe(no_mangle)]
+pub extern "C" fn dictation_session_push(
+    session: *mut LiveSession,
+    samples: *const f32,
+    len: usize,
+) -> *mut c_char {
+    guard(std::ptr::null_mut(), || {
+        if session.is_null() {
+            return Err("session is not running".into());
+        }
+        if samples.is_null() && len > 0 {
+            return Err("null samples".into());
+        }
+        let s = unsafe { &mut *session };
+        let slice = if len == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(samples, len) }
+        };
+        s.push_audio(slice)?;
+        Ok(to_c(&format!("{}\u{1f}{}", s.committed_text(), s.partial_text())))
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn dictation_session_poll(session: *mut LiveSession) -> *mut c_char {
     guard(std::ptr::null_mut(), || {
         if session.is_null() {

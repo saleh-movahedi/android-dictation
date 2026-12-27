@@ -4,7 +4,14 @@ import 'dart:typed_data';
 
 import 'packs.dart';
 
+String? _dataDirOverride;
+
+void setDataDirOverride(String? path) => _dataDirOverride = path;
+
 String dataDirPath() {
+  if (_dataDirOverride != null && _dataDirOverride!.isNotEmpty) {
+    return _dataDirOverride!;
+  }
   final xdg = Platform.environment['XDG_DATA_HOME'];
   if (xdg != null && xdg.isNotEmpty) return '$xdg/system-dictation';
   final home = Platform.environment['HOME'] ?? '.';

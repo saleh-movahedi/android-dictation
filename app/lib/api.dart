@@ -2,6 +2,7 @@
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
@@ -13,6 +14,10 @@ typedef _TranscribeNative = Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>)
 typedef _TranscribeDart = Pointer<Utf8> Function(Pointer<Void>, Pointer<Utf8>);
 typedef _StartNative = Pointer<Void> Function(Pointer<Void>);
 typedef _StartDart = Pointer<Void> Function(Pointer<Void>);
+typedef _StartNoMicNative = Pointer<Void> Function(Pointer<Void>);
+typedef _StartNoMicDart = Pointer<Void> Function(Pointer<Void>);
+typedef _PushNative = Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, IntPtr);
+typedef _PushDart = Pointer<Utf8> Function(Pointer<Void>, Pointer<Float>, int);
 typedef _PollNative = Pointer<Utf8> Function(Pointer<Void>);
 typedef _PollDart = Pointer<Utf8> Function(Pointer<Void>);
 typedef _FreeNative = Void Function(Pointer<Void>);
@@ -51,6 +56,9 @@ class DictationApi {
   late final _transcribe = lib
       .lookupFunction<_TranscribeNative, _TranscribeDart>('dictation_transcribe_file');
   late final _start = lib.lookupFunction<_StartNative, _StartDart>('dictation_start_session');
+  late final _startNoMic =
+      lib.lookupFunction<_StartNoMicNative, _StartNoMicDart>('dictation_start_session_no_mic');
+  late final _push = lib.lookupFunction<_PushNative, _PushDart>('dictation_session_push');
   late final _poll = lib.lookupFunction<_PollNative, _PollDart>('dictation_session_poll');
   late final _stop = lib.lookupFunction<_PollNative, _PollDart>('dictation_session_stop');
   late final _freeSession =
@@ -90,6 +98,33 @@ class DictationApi {
   }
 
   Pointer<Void> startSession(Pointer<Void> engine) => _start(engine);
+
+  Pointer<Void> startSessionNoMic(Pointer<Void> engine) => _startNoMic(engine);
+
+  /// Returns [committed, partial] or null on error.
+  List<String>? pushAudio(Pointer<Void> session, List<double> samples) {
+    final ptr = calloc<Float>(samples.length);
+    try {
+      for (var i = 0; i < samples.length; i++) {
+        ptr[i] = samples[i];
+      }
+      final s = _takeString(_push(session, ptr, samples.length));
+      if (s == null) return null;
+      final i = s.indexOf('\u001f');
+      if (i < 0) return [s, ''];
+      return [s.substring(0, i), s.substring(i + 1)];
+    } finally {
+      calloc.free(ptr);
+    }
+  }
+
+  List<String>? pushAudioFloats(Pointer<Void> session, Float32List samples) {
+    final out = <double>[];
+    for (var i = 0; i < samples.length; i++) {
+      out.add(samples[i]);
+    }
+    return pushAudio(session, out);
+  }
 
   /// Returns [committed, partial] or null on error.
   List<String>? poll(Pointer<Void> session) {

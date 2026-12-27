@@ -156,6 +156,29 @@ impl Engine {
             finished: false,
         })
     }
+
+    /// Start a session without opening a microphone. Audio is pushed by the
+    /// caller through `LiveSession::push_audio`. Used on platforms such as
+    /// Android where capture happens in the app.
+    pub fn start_session_no_mic(&self) -> Result<LiveSession, String> {
+        let session = Session::new(
+            self.models,
+            &self.lang,
+            Options {
+                beam: self.beam,
+                ..Default::default()
+            },
+        )
+        .map_err(|e| format!("cannot start session: {e}"))?;
+        Ok(LiveSession {
+            session,
+            mic: None,
+            committed: Vec::new(),
+            partial: String::new(),
+            chunk: 0,
+            finished: false,
+        })
+    }
 }
 
 /// A running microphone dictation.
@@ -196,6 +219,20 @@ impl LiveSession {
             (true, false) => self.partial.clone(),
             (false, false) => format!("{base} {}", self.partial),
         }
+    }
+
+    /// Push externally captured audio into the recognizer and return the
+    /// current text. Used when the microphone is not owned by the core.
+    pub fn push_audio(&mut self, samples: &[f32]) -> Result<String, String> {
+        if self.finished {
+            return Ok(self.text());
+        }
+        if samples.is_empty() {
+            return Ok(self.text());
+        }
+        let events = self.session.push(samples);
+        self.apply(events);
+        Ok(self.text())
     }
 
     /// Stop the microphone, finish recognition and return the final text.

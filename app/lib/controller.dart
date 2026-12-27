@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
+import 'package:record/record.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -46,6 +47,9 @@ class DictationController extends ChangeNotifier {
   ReceivePort? _exit;
   SendPort? _commands;
   Completer<void>? _stopCompleter;
+  Completer<void>? _readyCompleter;
+  AudioRecorder? _recorder;
+  StreamSubscription<Uint8List>? _audioSub;
   bool _viaShortcut = false;
 
   String get lang => store.settings.lang;
@@ -114,12 +118,21 @@ class DictationController extends ChangeNotifier {
     notifyListeners();
     final messages = ReceivePort();
     _messages = messages;
+    _readyCompleter = Completer<void>();
     try {
-      _worker = await Isolate.spawn(_liveWorker, <Object>[
-        _engine.address,
-        libPath,
-        messages.sendPort,
-      ]);
+      if (Platform.isAndroid) {
+        _worker = await Isolate.spawn(_androidWorker, <Object>[
+          _engine.address,
+          libPath,
+          messages.sendPort,
+        ]);
+      } else {
+        _worker = await Isolate.spawn(_liveWorker, <Object>[
+          _engine.address,
+          libPath,
+          messages.sendPort,
+        ]);
+      }
     } catch (e) {
       error = 'شروع ضبط ناموفق بود: $e';
       preparing = false;
@@ -128,6 +141,21 @@ class DictationController extends ChangeNotifier {
       return;
     }
     messages.listen(_onWorkerMessage);
+    // Wait for the worker to be ready (it sends 'ready').
+    try {
+      await _readyCompleter!.future.timeout(const Duration(seconds: 10));
+    } catch (_) {}
+
+    if (Platform.isAndroid) {
+      final ok = await _startAndroidRecorder();
+      if (!ok) {
+        recording = false;
+        preparing = false;
+        _cleanupWorker();
+        notifyListeners();
+        return;
+      }
+    }
     recording = true;
     preparing = false;
     notifyListeners();
@@ -139,6 +167,12 @@ class DictationController extends ChangeNotifier {
       return;
     }
     _stopCompleter = Completer<void>();
+    await _audioSub?.cancel();
+    _audioSub = null;
+    try {
+      await _recorder?.stop();
+    } catch (_) {}
+    _recorder = null;
     _commands?.send('stop');
     try {
       await _stopCompleter!.future.timeout(const Duration(seconds: 6));
@@ -159,6 +193,8 @@ class DictationController extends ChangeNotifier {
     switch (kind) {
       case 'ready':
         _commands = msg[1] as SendPort;
+        _readyCompleter?.complete();
+        _readyCompleter = null;
       case 'state':
         committed = msg[1] as String;
         partial = msg[2] as String;
@@ -195,7 +231,46 @@ class DictationController extends ChangeNotifier {
     }
   }
 
+  Future<bool> _startAndroidRecorder() async {
+    final recorder = AudioRecorder();
+    _recorder = recorder;
+    try {
+      if (!await recorder.hasPermission()) {
+        error = 'دسترسی به میکروفون داده نشد.';
+        return false;
+      }
+      final stream = await recorder.startStream(const RecordConfig(
+        encoder: AudioEncoder.pcm16bits,
+        sampleRate: 16000,
+        numChannels: 1,
+      ));
+      _audioSub = stream.listen((bytes) {
+        if (!recording) return;
+        final samples = Float32List(bytes.length ~/ 2);
+        final bd = ByteData.sublistView(bytes);
+        for (var i = 0; i < samples.length; i++) {
+          samples[i] = bd.getInt16(i * 2, Endian.little) / 32768.0;
+        }
+        _commands?.send({'type': 'audio', 'data': samples});
+      });
+      return true;
+    } catch (e) {
+      error = 'شروع ضبط ناموفق بود: $e';
+      try {
+        recorder.dispose();
+      } catch (_) {}
+      _recorder = null;
+      return false;
+    }
+  }
+
   void _cleanupWorker() {
+    _audioSub?.cancel();
+    _audioSub = null;
+    try {
+      _recorder?.dispose();
+    } catch (_) {}
+    _recorder = null;
     _worker?.kill(priority: Isolate.immediate);
     _worker = null;
     _messages?.close();
@@ -269,4 +344,47 @@ Future<void> _liveWorker(List<Object> args) async {
   api.freeSession(session);
   out.send(['done', finalText]);
   commands.close();
+}
+
+
+/// Android worker: recognition runs here, audio arrives via messages.
+Future<void> _androidWorker(List<Object> args) async {
+  final engineAddr = args[0] as int;
+  final libPath = args[1] as String;
+  final out = args[2] as SendPort;
+  final api = DictationApi.open(libPath);
+  final commands = ReceivePort();
+  out.send(['ready', commands.sendPort]);
+
+  final session = api.startSessionNoMic(Pointer<Void>.fromAddress(engineAddr));
+  if (session == nullptr) {
+    out.send(['error', api.lastError()]);
+    commands.close();
+    return;
+  }
+
+  var stopping = false;
+  var finished = false;
+  commands.listen((m) async {
+    if (finished) return;
+    if (m is Map && m['type'] == 'audio') {
+      if (stopping) return;
+      final data = m['data'] as Float32List;
+      final state = api.pushAudioFloats(session, data);
+      if (state == null) {
+        out.send(['error', api.lastError()]);
+        return;
+      }
+      final committed = state.isNotEmpty ? state[0] : '';
+      final partial = state.length > 1 ? state[1] : '';
+      out.send(['state', committed, partial]);
+    } else if (m == 'stop' || (m is Map && m['type'] == 'stop')) {
+      stopping = true;
+      final finalText = api.stopSession(session) ?? '';
+      api.freeSession(session);
+      finished = true;
+      out.send(['done', finalText.trim()]);
+      commands.close();
+    }
+  });
 }

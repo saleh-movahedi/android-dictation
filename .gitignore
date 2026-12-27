@@ -10,3 +10,6 @@
 /app/.flutter-plugins-dependencies
 /app/linux/flutter/ephemeral
 /app/*.iml
+build/
+models/
+.cargo/
