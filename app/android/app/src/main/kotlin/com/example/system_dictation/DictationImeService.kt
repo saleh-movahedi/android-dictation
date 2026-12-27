@@ -441,7 +441,7 @@ class DictationImeService : InputMethodService() {
     }
 
     /// Update the preview and status. A null status keeps the old status.
-    private fun updateUi(status: String?, text: String?) {
+    private fun updateUi(status: String?, preview: String?) {
         statusView?.text = status ?: statusText()
         micButton?.apply {
             if (recording.get()) {
@@ -463,22 +463,22 @@ class DictationImeService : InputMethodService() {
         }
         val enabled = !busy && !recording.get()
         editButtons.forEach { it.isEnabled = enabled; it.alpha = if (enabled) 1f else 0.4f }
-        if (text != null) {
-            if (text.isEmpty()) {
+        if (preview != null) {
+            if (preview.isEmpty()) {
                 previewView?.text = "متن دیکته این‌جا نمایش داده می‌شود"
                 previewView?.setTextColor(Color.parseColor("#5B6775"))
             } else {
                 val committedLen = if (sessionPartial.isEmpty()) {
-                    text.length
+                    preview.length
                 } else {
-                    (text.length - sessionPartial.length - 1).coerceAtLeast(0)
+                    (preview.length - sessionPartial.length - 1).coerceAtLeast(0)
                 }
-                val sp = SpannableStringBuilder(text)
-                if (committedLen < text.length) {
+                val sp = SpannableStringBuilder(preview)
+                if (committedLen < preview.length) {
                     sp.setSpan(
                         ForegroundColorSpan(Color.parseColor("#F2B45C")),
                         committedLen,
-                        text.length,
+                        preview.length,
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
                 }
