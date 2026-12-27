@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'log.dart';
 import 'packs.dart';
 
 String? _dataDirOverride;
@@ -152,36 +153,145 @@ class ModelRepo {
 
   Future<void> _download(String remoteName, String localName,
       void Function(double? progress) onProgress) async {
-    final client = HttpClient();
+    Directory(dir).createSync(recursive: true);
     final target = File('$dir/$localName');
     final part = File('$dir/$localName.part');
-    try {
-      final req = await client
-          .getUrl(Uri.parse('$modelBase/$remoteName'))
-          .timeout(const Duration(seconds: 30));
-      final resp = await req.close().timeout(const Duration(seconds: 30));
-      if (resp.statusCode != 200) {
-        throw Exception('سرور پاسخ ${resp.statusCode} داد');
-      }
-      final total = resp.contentLength;
-      final bytes = BytesBuilder(copy: false);
-      var done = 0;
-      await for (final chunk in resp) {
-        bytes.add(chunk);
-        done += chunk.length;
-        onProgress(total > 0 ? done / total : null);
-      }
-      final data = bytes.takeBytes();
-      final raw = gzip.decode(data);
-      part.writeAsBytesSync(raw, flush: true);
-      part.renameSync(target.path);
-    } finally {
-      client.close(force: true);
-      if (part.existsSync()) {
-        try {
-          part.deleteSync();
-        } catch (_) {}
+    final url = '$modelBase/$remoteName';
+    final failures = <String>[];
+    AppLog.i('download', 'start $url');
+
+    Future<void> attempt(String label, HttpClient client) async {
+      try {
+        AppLog.i('download', 'try $label for $url');
+        await _fetch(client, Uri.parse(url), part, target, onProgress);
+        AppLog.i('download', 'done via $label: $localName (${target.lengthSync()} bytes)');
+      } catch (e, st) {
+        failures.add('$label: $e');
+        AppLog.w('download', 'failed via $label: $e', e, st);
+        rethrow;
+      } finally {
+        client.close(force: true);
+        if (part.existsSync()) {
+          try {
+            part.deleteSync();
+          } catch (_) {}
+        }
       }
     }
+
+    // 1. Normal DNS (what the system gives us).
+    try {
+      await attempt('system DNS', HttpClient());
+      return;
+    } catch (_) {}
+
+    // 2. Find the server IP with DNS over HTTPS, then use static GitHub IPs.
+    final ips = <String>[...await _resolveViaDoh(modelHost)];
+    for (final ip in modelFallbackIps) {
+      if (!ips.contains(ip)) ips.add(ip);
+    }
+    AppLog.i('download', 'candidate IPs for $modelHost: ${ips.join(', ')}');
+    for (final ip in ips) {
+      try {
+        await attempt('IP $ip', _ipClient(modelHost, ip));
+        return;
+      } catch (_) {}
+    }
+    AppLog.e('download', 'all attempts failed for $url: ${failures.join(' | ')}');
+    throw Exception(
+        'اتصال به سرور دانلود برقرار نشد. اینترنت یا DNS دستگاه را بررسی کنید.');
   }
+
+  /// HTTP GET the URL, gunzip it and write it to [target].
+  Future<void> _fetch(HttpClient client, Uri uri, File part, File target,
+      void Function(double? progress) onProgress) async {
+    final req = await client.getUrl(uri).timeout(const Duration(seconds: 30));
+    final resp = await req.close().timeout(const Duration(seconds: 30));
+    if (resp.statusCode != 200) {
+      await resp.drain<void>();
+      throw Exception('سرور پاسخ ${resp.statusCode} داد');
+    }
+    final total = resp.contentLength;
+    final bytes = BytesBuilder(copy: false);
+    var done = 0;
+    await for (final chunk in resp) {
+      bytes.add(chunk);
+      done += chunk.length;
+      onProgress(total > 0 ? done / total : null);
+    }
+    final raw = gzip.decode(bytes.takeBytes());
+    part.writeAsBytesSync(raw, flush: true);
+    part.renameSync(target.path);
+  }
+
+  /// HTTPS client that connects to [ip] but verifies TLS for [host].
+  HttpClient _ipClient(String host, String ip) {
+    final client = HttpClient();
+    client.connectionFactory = (uri, proxyHost, proxyPort) async {
+      if (proxyHost != null && proxyPort != null) {
+        return Socket.startConnect(proxyHost, proxyPort);
+      }
+      final port = uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80);
+      if (uri.host != host) {
+        return uri.scheme == 'https'
+            ? SecureSocket.startConnect(uri.host, port)
+            : Socket.startConnect(uri.host, port);
+      }
+      final raw = await Socket.connect(ip, port,
+          timeout: const Duration(seconds: 15));
+      if (uri.scheme != 'https') {
+        return ConnectionTask.fromSocket<Socket>(Future.value(raw), () {});
+      }
+      final secure = SecureSocket.secure(raw, host: host);
+      return ConnectionTask.fromSocket<Socket>(secure, () {});
+    };
+    return client;
+  }
+
+  /// Ask public DNS-over-HTTPS services for IPv4 addresses of [host].
+  Future<List<String>> _resolveViaDoh(String host) async {
+    final endpoints = <(String, String?)>[
+      ('https://dns.google/resolve?name=$host&type=A', null),
+      ('https://cloudflare-dns.com/dns-query?name=$host&type=A', null),
+      ('https://dns.google/resolve?name=$host&type=A', '8.8.8.8'),
+      ('https://cloudflare-dns.com/dns-query?name=$host&type=A', '1.1.1.1'),
+    ];
+    for (final (url, ip) in endpoints) {
+      final uri = Uri.parse(url);
+      final client = ip == null ? HttpClient() : _ipClient(uri.host, ip);
+      try {
+        AppLog.i('dns', 'DoH query $url${ip == null ? '' : ' via $ip'}');
+        final req =
+            await client.getUrl(uri).timeout(const Duration(seconds: 8));
+        req.headers.set(HttpHeaders.acceptHeader, 'application/dns-json');
+        final resp = await req.close().timeout(const Duration(seconds: 8));
+        final body = await resp
+            .transform(utf8.decoder)
+            .join()
+            .timeout(const Duration(seconds: 8));
+        if (resp.statusCode != 200) {
+          throw Exception('HTTP ${resp.statusCode}');
+        }
+        final json = jsonDecode(body) as Map<String, Object?>;
+        final answers = json['Answer'] as List<Object?>? ?? const [];
+        final ips = answers
+            .whereType<Map<String, Object?>>()
+            .where((a) => a['type'] == 1)
+            .map((a) => a['data'] as String? ?? '')
+            .where(_isIpv4)
+            .toList();
+        AppLog.i('dns',
+            'DoH result for $host: ${ips.isEmpty ? 'no IPv4 address' : ips.join(', ')}');
+        if (ips.isNotEmpty) return ips;
+      } catch (e, st) {
+        AppLog.w('dns', 'DoH failed $url: $e', e, st);
+      } finally {
+        client.close(force: true);
+      }
+    }
+    return const [];
+  }
+
+  static bool _isIpv4(String s) =>
+      RegExp(r'^\d{1,3}(\.\d{1,3}){3}$').hasMatch(s);
 }

@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'api.dart';
+import 'log.dart';
 import 'packs.dart';
 import 'store.dart';
 
@@ -105,7 +106,8 @@ class DictationController extends ChangeNotifier {
             beam: 4, para: true);
         _engine = Pointer<Void>.fromAddress(addr);
         _engineLang = lang;
-      } catch (e) {
+      } catch (e, st) {
+        AppLog.e('engine', 'load failed: $e', e, st);
         error = e.toString().replaceFirst('Exception: ', '');
         loading = false;
         notifyListeners();
@@ -133,7 +135,8 @@ class DictationController extends ChangeNotifier {
           messages.sendPort,
         ]);
       }
-    } catch (e) {
+    } catch (e, st) {
+      AppLog.e('recording', 'worker start failed: $e', e, st);
       error = 'شروع ضبط ناموفق بود: $e';
       preparing = false;
       messages.close();
@@ -200,6 +203,7 @@ class DictationController extends ChangeNotifier {
         partial = msg[2] as String;
         notifyListeners();
       case 'error':
+        AppLog.e('engine', 'session error: ${msg[1]}');
         error = msg[1] as String;
         recording = false;
         _stopCompleter?.complete();
@@ -254,7 +258,8 @@ class DictationController extends ChangeNotifier {
         _commands?.send({'type': 'audio', 'data': samples});
       });
       return true;
-    } catch (e) {
+    } catch (e, st) {
+      AppLog.e('recording', 'android recorder start failed: $e', e, st);
       error = 'شروع ضبط ناموفق بود: $e';
       try {
         recorder.dispose();
@@ -320,6 +325,7 @@ Future<void> _liveWorker(List<Object> args) async {
 
   final session = api.startSession(Pointer<Void>.fromAddress(engineAddr));
   if (session == nullptr) {
+    AppLog.e('engine', 'startSession failed: ${api.lastError()}');
     out.send(['error', api.lastError()]);
     commands.close();
     return;
@@ -358,6 +364,7 @@ Future<void> _androidWorker(List<Object> args) async {
 
   final session = api.startSessionNoMic(Pointer<Void>.fromAddress(engineAddr));
   if (session == nullptr) {
+    AppLog.e('engine', 'startSessionNoMic failed: ${api.lastError()}');
     out.send(['error', api.lastError()]);
     commands.close();
     return;

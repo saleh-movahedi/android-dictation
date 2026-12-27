@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:path_provider/path_provider.dart';
 
@@ -8,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import 'api.dart';
 import 'controller.dart';
+import 'log.dart';
 import 'packs.dart';
 import 'store.dart';
 import 'text_controller.dart';
@@ -18,6 +20,16 @@ Future<void> main() async {
     final docs = await getApplicationDocumentsDirectory();
     setDataDirOverride(docs.path);
   } catch (_) {}
+  AppLog.init(dataDirPath());
+  AppLog.i('app', 'start on ${Platform.operatingSystem} ${Platform.operatingSystemVersion}');
+  FlutterError.onError = (details) {
+    AppLog.e('flutter', details.exceptionAsString(), details.stack);
+    FlutterError.presentError(details);
+  };
+  ui.PlatformDispatcher.instance.onError = (error, stack) {
+    AppLog.e('platform', '$error', error, stack);
+    return true;
+  };
   final store = AppStore(dataDirPath())..load();
   final repo = ModelRepo(modelsDirPath());
   final controller = DictationController(
@@ -549,7 +561,8 @@ class _ModelsViewState extends State<ModelsView> {
         await widget.controller.setLanguage(pack.languages.first);
       }
       if (mounted) _toast(context, 'بستهٔ ${pack.label} آماده است');
-    } catch (e) {
+    } catch (e, st) {
+      AppLog.e('models', 'download ${pack.id} failed: $e', e, st);
       if (!mounted) return;
       setState(() {
         _progress.remove(pack.id);
@@ -865,6 +878,58 @@ class SettingsView extends StatelessWidget {
                 },
               ),
             ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.bug_report_outlined, color: Color(0xFFF2B45C)),
+                    SizedBox(width: 10),
+                    Text('گزارش برنامه (لاگ)',
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w700)),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'خطاها و رویدادهای مهم در یک فایل متنی ذخیره می‌شوند. برای بررسی مشکل، متن آن را کپی کنید و بفرستید.',
+                  style: TextStyle(color: Color(0xFF9AA7B5), height: 1.8),
+                ),
+                const SizedBox(height: 10),
+                SelectableText(AppLog.filePath,
+                    style: const TextStyle(fontSize: 12.5)),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () {
+                        final log = AppLog.read();
+                        Clipboard.setData(ClipboardData(
+                            text: log.isEmpty ? '(لاگ خالی است)' : log));
+                        _toast(context, 'گزارش کپی شد');
+                      },
+                      icon: const Icon(Icons.copy_all_outlined),
+                      label: const Text('کپی گزارش'),
+                    ),
+                    const SizedBox(width: 10),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        AppLog.clear();
+                        _toast(context, 'گزارش پاک شد');
+                      },
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('پاک کردن'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 16),

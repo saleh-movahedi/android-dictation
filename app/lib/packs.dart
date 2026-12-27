@@ -52,4 +52,13 @@ const langNames = <String, String>{
 String langLabel(String code) => langNames[code] ?? code;
 
 const sharedOnly = ['silero_vad.onnx', 'tinypar.tpar', 'tinylid.bin'];
-const modelBase = 'https://raw.githubusercontent.com/saleh-movahedi/android-dictation/models';
+const modelHost = 'raw.githubusercontent.com';
+const modelBase = 'https://$modelHost/saleh-movahedi/android-dictation/models';
+
+/// Public GitHub Pages IPs, used when DNS for [modelHost] does not work.
+const modelFallbackIps = <String>[
+  '185.199.108.133',
+  '185.199.109.133',
+  '185.199.110.133',
+  '185.199.111.133',
+];
