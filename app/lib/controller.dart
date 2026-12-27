@@ -32,15 +32,17 @@ class DictationController extends ChangeNotifier {
   bool loading = false;
   bool recording = false;
   bool preparing = false;
+
+  /// Final text in the box: previous sessions, user edits and recognized words.
   String committed = '';
   String partial = '';
   String? error;
+  String _lastSessionCommitted = '';
 
   /// Final text plus the current unfinished guess.
   String get text {
     if (partial.isEmpty) return committed;
-    if (committed.isEmpty) return partial;
-    return '$committed $partial';
+    return _joinText(committed, partial);
   }
 
   Isolate? _worker;
@@ -94,8 +96,8 @@ class DictationController extends ChangeNotifier {
       return;
     }
     error = null;
-    committed = '';
     partial = '';
+    _lastSessionCommitted = '';
     notifyListeners();
     if (_engine == nullptr || _engineLang != lang) {
       loading = true;
@@ -183,7 +185,6 @@ class DictationController extends ChangeNotifier {
       // The worker did not answer in time; force a reset.
       recording = false;
       _cleanupWorker();
-      committed = '';
       partial = '';
       notifyListeners();
     }
@@ -199,7 +200,7 @@ class DictationController extends ChangeNotifier {
         _readyCompleter?.complete();
         _readyCompleter = null;
       case 'state':
-        committed = msg[1] as String;
+        _applySessionCommitted(msg[1] as String);
         partial = msg[2] as String;
         notifyListeners();
       case 'error':
@@ -211,7 +212,7 @@ class DictationController extends ChangeNotifier {
         notifyListeners();
       case 'done':
         final finalText = (msg[1] as String).trim();
-        committed = finalText;
+        _applySessionCommitted(finalText);
         partial = '';
         recording = false;
         _stopCompleter?.complete();
@@ -219,9 +220,9 @@ class DictationController extends ChangeNotifier {
         if (finalText.isNotEmpty) {
           store.addHistory(finalText);
           if (store.settings.autoCopy || _viaShortcut) {
-            Clipboard.setData(ClipboardData(text: finalText));
+            Clipboard.setData(ClipboardData(text: committed));
           }
-          if (_viaShortcut) {
+          if (_viaShortcut && !Platform.isAndroid) {
             Process.run('notify-send', [
               '-a',
               'دیکته',
@@ -285,9 +286,36 @@ class DictationController extends ChangeNotifier {
     _commands = null;
   }
 
-  /// Only allowed while not recording: the running session owns the text.
+  /// Append newly finalized words of the current session to the box text.
+  void _applySessionCommitted(String sessionCommitted) {
+    if (sessionCommitted == _lastSessionCommitted) return;
+    String delta;
+    if (sessionCommitted.startsWith(_lastSessionCommitted)) {
+      delta = sessionCommitted.substring(_lastSessionCommitted.length);
+    } else {
+      delta = sessionCommitted;
+    }
+    _lastSessionCommitted = sessionCommitted;
+    delta = delta.trim();
+    if (delta.isNotEmpty) committed = _joinText(committed, delta);
+  }
+
+  /// The user typed in the text box, also allowed while recording.
+  void editText(String value) {
+    var base = value;
+    // The live guess will arrive again from the engine, so drop it from the
+    // saved text now to avoid showing it twice.
+    if (partial.isNotEmpty && base.endsWith(partial)) {
+      base = base.substring(0, base.length - partial.length);
+    }
+    if (committed == base && partial.isEmpty) return;
+    committed = base;
+    partial = '';
+    notifyListeners();
+  }
+
+  /// Clear the text box. Allowed while recording too.
   void clearText() {
-    if (recording) return;
     committed = '';
     partial = '';
     notifyListeners();
@@ -308,6 +336,18 @@ class DictationController extends ChangeNotifier {
     _freeEngine();
     super.dispose();
   }
+}
+
+String _joinText(String base, String add) {
+  if (add.isEmpty) return base;
+  if (base.isEmpty) return add;
+  final last = base[base.length - 1];
+  final first = add[0];
+  if (RegExp(r'\s').hasMatch(last) || RegExp(r'\s').hasMatch(first)) {
+    return '$base$add';
+  }
+  if (RegExp(r'[.!?،؛,;:]').hasMatch(first)) return '$base$add';
+  return '$base $add';
 }
 
 /// Runs the microphone session in its own isolate so the UI stays responsive.

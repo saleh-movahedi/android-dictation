@@ -1,0 +1,543 @@
+package com.example.system_dictation
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.inputmethodservice.InputMethodService
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.Handler
+import android.os.Looper
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.util.Log
+import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+
+/// Offline voice keyboard. It records with AudioRecord, runs the Rust engine
+/// through JNI, and writes the result into the focused text field.
+class DictationImeService : InputMethodService() {
+    private val main = Handler(Looper.getMainLooper())
+    private val recording = AtomicBoolean(false)
+    private val cancelRequested = AtomicBoolean(false)
+
+    private var statusView: TextView? = null
+    private var previewView: TextView? = null
+    private var micButton: Button? = null
+    private var editButtons: List<Button> = emptyList()
+
+    private var enginePtr = 0L
+    private var engineLang: String? = null
+    private var sessionPtr = 0L
+    private var audioThread: Thread? = null
+    private var audioRecord: AudioRecord? = null
+
+    private var sessionCommitted = ""
+    private var sessionPartial = ""
+    private var fieldPrefix = ""
+    @Volatile
+    private var busy = false
+
+    private val tag = "Dictation"
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun rounded(color: Int, radiusDp: Int): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(color)
+            cornerRadius = dp(radiusDp).toFloat()
+        }
+
+    override fun onCreate() {
+        super.onCreate()
+        try {
+            DictationNative // loads libdictation.so
+        } catch (e: Throwable) {
+            Log.e(tag, "E/ime: load native library failed: $e")
+        }
+        Log.i(tag, "I/ime: service created")
+    }
+
+    override fun onEvaluateFullscreenMode(): Boolean = false
+
+    private fun label(text: String, size: Int, color: Int, bold: Boolean = false): TextView =
+        TextView(this).apply {
+            this.text = text
+            textSize = size.toFloat()
+            setTextColor(color)
+            if (bold) typeface = Typeface.DEFAULT_BOLD
+        }
+
+    private fun smallButton(text: String, bg: Int, fg: Int): Button =
+        Button(this).apply {
+            this.text = text
+            isAllCaps = false
+            textSize = 13f
+            setTextColor(fg)
+            background = rounded(bg, 10)
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(40)
+            ).apply { marginStart = dp(5); marginEnd = dp(5) }
+        }
+
+    override fun onCreateInputView(): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setBackgroundColor(Color.parseColor("#0C1015"))
+            setPadding(dp(10), dp(8), dp(10), dp(10))
+        }
+
+        // Top bar: title, open app, hide keyboard.
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = label("دیکتهٔ آفلاین", 14, Color.parseColor("#E9F0F7"), true)
+        top.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val openApp = smallButton("برنامه", Color.parseColor("#151B24"), Color.parseColor("#9AA7B5"))
+        openApp.setOnClickListener { openAppForMic() }
+        top.addView(openApp)
+        val close = smallButton("بستن", Color.parseColor("#151B24"), Color.parseColor("#9AA7B5"))
+        close.setOnClickListener { requestHideSelf(0) }
+        top.addView(close)
+        root.addView(top)
+
+        // Live preview of the current dictation.
+        previewView = TextView(this).apply {
+            textSize = 16f
+            setTextColor(Color.parseColor("#E9F0F7"))
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            textDirection = View.TEXT_DIRECTION_RTL
+            background = rounded(Color.parseColor("#151B24"), 12)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setText("برای دیکته روی میکروفون بزنید")
+        }
+        root.addView(
+            previewView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(70)
+            ).apply {
+                topMargin = dp(8)
+                bottomMargin = dp(8)
+            }
+        )
+
+        // Editing keys row.
+        val editRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        val backspace = smallButton("⌫", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
+        backspace.setOnClickListener { key { it.deleteSurroundingText(1, 0) } }
+        val space = smallButton("فاصله", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
+        space.setOnClickListener { key { it.commitText(" ", 1) } }
+        val enter = smallButton("↵", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
+        enter.setOnClickListener { key { it.commitText("\n", 1) } }
+        val switchIme = smallButton("کیبورد", Color.parseColor("#151B24"), Color.parseColor("#9AA7B5"))
+        switchIme.setOnClickListener {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showInputMethodPicker()
+        }
+        editRow.addView(backspace)
+        editRow.addView(space)
+        editRow.addView(enter)
+        editRow.addView(switchIme)
+        editButtons = listOf(backspace, space, enter)
+        root.addView(editRow)
+
+        // Big microphone button.
+        micButton = Button(this).apply {
+            text = "🎤  شروع دیکته"
+            isAllCaps = false
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#06121C"))
+            background = rounded(Color.parseColor("#2DD4A7"), 14)
+            setOnClickListener { onMicClick() }
+        }
+        root.addView(
+            micButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(52)
+            ).apply { topMargin = dp(8) }
+        )
+
+        statusView = label("", 11, Color.parseColor("#8C99A8")).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, dp(4), 0, 0)
+        }
+        root.addView(statusView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+
+        updateUi("برای دیکته روی میکروفون بزنید", "")
+        return root
+    }
+
+    private fun key(action: (InputConnection) -> Unit) {
+        if (recording.get() || busy) return
+        val ic = currentInputConnection ?: return
+        action(ic)
+    }
+
+    private fun openAppForMic() {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra("request_mic", true)
+        }
+        try {
+            startActivity(intent)
+        } catch (e: Exception) {
+            Log.e(tag, "E/ime: open app failed: $e")
+        }
+    }
+
+    private fun modelsDir(): File =
+        File(getDir("flutter", Context.MODE_PRIVATE), "models")
+
+    private fun dataDir(): File = getDir("flutter", Context.MODE_PRIVATE)
+
+    private fun currentLang(): String {
+        return try {
+            val f = File(dataDir(), "settings.json")
+            if (!f.isFile) return "fa"
+            JSONObject(f.readText()).optString("lang", "fa").ifBlank { "fa" }
+        } catch (_: Throwable) {
+            "fa"
+        }
+    }
+
+    private fun hasMicPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun modelsReady(lang: String): Boolean {
+        val dir = modelsDir()
+        return File(dir, "$lang.tzf").isFile && File(dir, "silero_vad.onnx").isFile
+    }
+
+    private fun onMicClick() {
+        if (busy) return
+        if (recording.get()) {
+            stopDictation(commit = true)
+        } else {
+            startDictation()
+        }
+    }
+
+    private fun setBusy(value: Boolean) {
+        busy = value
+        main.post { updateUi(null, null) }
+    }
+
+    private fun startDictation() {
+        if (busy || recording.get()) return
+        val lang = currentLang()
+        if (!modelsReady(lang)) {
+            updateUi("مدل زبان نصب نیست. برنامه را باز کنید و بسته را دانلود کنید.", "")
+            return
+        }
+        if (!hasMicPermission()) {
+            updateUi("اجازهٔ میکروفون داده نشده. دکمهٔ «برنامه» را بزنید.", "")
+            return
+        }
+        busy = true
+        cancelRequested.set(false)
+        sessionCommitted = ""
+        sessionPartial = ""
+        fieldPrefix = computeFieldPrefix()
+        updateUi("در حال آماده‌سازی مدل…", "")
+        Log.i(tag, "I/ime: start lang=$lang dir=${modelsDir().absolutePath}")
+
+        audioThread = thread(name = "dictation-ime") {
+            try {
+                if (enginePtr == 0L || engineLang != lang) {
+                    if (enginePtr != 0L) {
+                        DictationNative.freeEngine(enginePtr)
+                        enginePtr = 0L
+                        engineLang = null
+                    }
+                    val ptr = DictationNative.load(modelsDir().absolutePath, lang)
+                    if (ptr == 0L) {
+                        throw IllegalStateException(DictationNative.lastError())
+                    }
+                    enginePtr = ptr
+                    engineLang = lang
+                }
+                if (cancelRequested.get()) {
+                    main.post { setBusy(false) }
+                    return@thread
+                }
+                val session = DictationNative.start(enginePtr)
+                if (session == 0L) {
+                    throw IllegalStateException(DictationNative.lastError())
+                }
+                sessionPtr = session
+
+                val minBuf = AudioRecord.getMinBufferSize(
+                    16000,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                )
+                if (minBuf <= 0) throw IllegalStateException("AudioRecord not supported")
+                val rec = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    16000,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    maxOf(minBuf * 2, 4096)
+                )
+                audioRecord = rec
+                if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                    throw IllegalStateException("microphone is busy or not available")
+                }
+                rec.startRecording()
+                recording.set(true)
+                busy = false
+                main.post { updateUi(null, null) }
+
+                val shorts = ShortArray(1600) // 100 ms at 16 kHz
+                while (recording.get() && !cancelRequested.get()) {
+                    val n = try {
+                        rec.read(shorts, 0, shorts.size)
+                    } catch (e: Exception) {
+                        if (recording.get()) throw e else 0
+                    }
+                    if (n > 0) {
+                        val samples = FloatArray(n)
+                        for (i in 0 until n) samples[i] = shorts[i] / 32768f
+                        val state = DictationNative.push(sessionPtr, samples)
+                            ?: throw IllegalStateException(DictationNative.lastError())
+                        val sep = state.indexOf('\u001f')
+                        val committed = if (sep >= 0) state.substring(0, sep) else state
+                        val partial = if (sep >= 0) state.substring(sep + 1) else ""
+                        sessionCommitted = committed
+                        sessionPartial = partial
+                        main.post { showLive(committed, partial) }
+                    } else if (n < 0) {
+                        throw IllegalStateException("microphone read error $n")
+                    }
+                }
+
+                try {
+                    rec.stop()
+                } catch (_: Throwable) {
+                }
+                try {
+                    rec.release()
+                } catch (_: Throwable) {
+                }
+                audioRecord = null
+
+                val finalText = DictationNative.stop(sessionPtr)?.trim() ?: ""
+                DictationNative.freeSession(sessionPtr)
+                sessionPtr = 0L
+                recording.set(false)
+
+                main.post {
+                    finishDictation(finalText)
+                    setBusy(false)
+                }
+            } catch (e: Throwable) {
+                Log.e(tag, "E/ime: dictation failed: $e")
+                try {
+                    audioRecord?.stop()
+                } catch (_: Throwable) {
+                }
+                try {
+                    audioRecord?.release()
+                } catch (_: Throwable) {
+                }
+                audioRecord = null
+                if (sessionPtr != 0L) {
+                    try {
+                        DictationNative.freeSession(sessionPtr)
+                    } catch (_: Throwable) {
+                    }
+                    sessionPtr = 0L
+                }
+                recording.set(false)
+                main.post {
+                    clearComposing()
+                    updateUi("خطا: ${e.message ?: e.toString()}", "")
+                    setBusy(false)
+                }
+            }
+        }
+    }
+
+    private fun stopDictation(commit: Boolean) {
+        if (!recording.get()) return
+        busy = true
+        if (!commit) cancelRequested.set(true)
+        updateUi("در حال پردازش…", joinText(sessionCommitted, sessionPartial))
+        recording.set(false)
+        try {
+            audioRecord?.stop()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun computeFieldPrefix(): String {
+        val ic = currentInputConnection ?: return ""
+        val before = ic.getTextBeforeCursor(1, 0)?.toString() ?: ""
+        if (before.isEmpty() || before[0].isWhitespace()) return ""
+        return " "
+    }
+
+    private fun joinText(committed: String, partial: String): String {
+        if (partial.isEmpty()) return committed
+        if (committed.isEmpty()) return partial
+        return "$committed $partial"
+    }
+
+    private fun showLive(committed: String, partial: String) {
+        val text = joinText(committed, partial)
+        updateUi(null, text)
+        val ic = currentInputConnection ?: return
+        val composing = fieldPrefix + text
+        ic.setComposingText(composing, 1)
+    }
+
+    private fun finishDictation(finalText: String) {
+        val ic = currentInputConnection
+        if (finalText.isEmpty()) {
+            clearComposing()
+        } else if (ic != null) {
+            ic.commitText(fieldPrefix + finalText, 1)
+            ic.finishComposingText()
+        }
+        fieldPrefix = ""
+        updateUi("متن نوشته شد", "")
+    }
+
+    private fun clearComposing() {
+        val ic = currentInputConnection ?: return
+        ic.setComposingText("", 1)
+        ic.finishComposingText()
+    }
+
+    /// Update the preview and status. A null status keeps the old status.
+    private fun updateUi(status: String?, text: String?) {
+        statusView?.text = status ?: statusText()
+        micButton?.apply {
+            if (recording.get()) {
+                text = "⏹  توقف"
+                background = rounded(Color.parseColor("#E11D48"), 14)
+                setTextColor(Color.WHITE)
+                isEnabled = true
+            } else {
+                text = if (busy) "در حال آماده‌سازی…" else "🎤  شروع دیکته"
+                background = rounded(
+                    if (busy) Color.parseColor("#334155") else Color.parseColor("#2DD4A7"),
+                    14
+                )
+                setTextColor(
+                    if (busy) Color.parseColor("#CBD5E1") else Color.parseColor("#06121C")
+                )
+                isEnabled = !busy
+            }
+        }
+        val enabled = !busy && !recording.get()
+        editButtons.forEach { it.isEnabled = enabled; it.alpha = if (enabled) 1f else 0.4f }
+        if (text != null) {
+            if (text.isEmpty()) {
+                previewView?.text = "متن دیکته این‌جا نمایش داده می‌شود"
+                previewView?.setTextColor(Color.parseColor("#5B6775"))
+            } else {
+                val committedLen = if (sessionPartial.isEmpty()) {
+                    text.length
+                } else {
+                    (text.length - sessionPartial.length - 1).coerceAtLeast(0)
+                }
+                val sp = SpannableStringBuilder(text)
+                if (committedLen < text.length) {
+                    sp.setSpan(
+                        ForegroundColorSpan(Color.parseColor("#F2B45C")),
+                        committedLen,
+                        text.length,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+                previewView?.setTextColor(Color.parseColor("#E9F0F7"))
+                previewView?.text = sp
+            }
+        }
+    }
+
+    private fun statusText(): String {
+        if (recording.get()) return "در حال ضبط… برای پایان روی توقف بزنید"
+        if (busy) return "لطفاً صبر کنید…"
+        return "آماده است"
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        if (recording.get() || busy) {
+            stopDictation(commit = true)
+        }
+        super.onFinishInputView(finishingInput)
+    }
+
+    override fun onDestroy() {
+        cancelRequested.set(true)
+        recording.set(false)
+        try {
+            audioRecord?.stop()
+        } catch (_: Throwable) {
+        }
+        try {
+            audioRecord?.release()
+        } catch (_: Throwable) {
+        }
+        val t = audioThread
+        if (t != null && t !== Thread.currentThread()) {
+            try {
+                t.join(1500)
+            } catch (_: InterruptedException) {
+            }
+        }
+        // If the worker is still running, do not free its native pointers.
+        if (t != null && t.isAlive) {
+            super.onDestroy()
+            return
+        }
+        if (sessionPtr != 0L) {
+            try {
+                DictationNative.freeSession(sessionPtr)
+            } catch (_: Throwable) {
+            }
+            sessionPtr = 0L
+        }
+        if (enginePtr != 0L) {
+            try {
+                DictationNative.freeEngine(enginePtr)
+            } catch (_: Throwable) {
+            }
+            enginePtr = 0L
+        }
+        super.onDestroy()
+    }
+}

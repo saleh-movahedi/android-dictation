@@ -38,7 +38,7 @@ Future<void> main() async {
     libPath: findLibrary(),
     modelsDir: modelsDirPath(),
   );
-  await startSocketServer(controller);
+  if (!Platform.isAndroid) await startSocketServer(controller);
   runApp(DictationApp(controller: controller));
 }
 
@@ -112,6 +112,48 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   int _index = 0;
+  bool _collapsed = false;
+  static const _titles = ['دیکته', 'زبان‌ها', 'تاریخچه', 'تنظیمات'];
+  static const _destinations = [
+    NavigationRailDestination(
+      icon: Icon(Icons.mic_none),
+      selectedIcon: Icon(Icons.mic),
+      label: Text('دیکته'),
+    ),
+    NavigationRailDestination(
+      icon: Icon(Icons.cloud_download_outlined),
+      selectedIcon: Icon(Icons.cloud_download),
+      label: Text('زبان‌ها'),
+    ),
+    NavigationRailDestination(
+      icon: Icon(Icons.history),
+      label: Text('تاریخچه'),
+    ),
+    NavigationRailDestination(
+      icon: Icon(Icons.tune),
+      label: Text('تنظیمات'),
+    ),
+  ];
+  static const _drawerDestinations = [
+    NavigationDrawerDestination(
+      icon: Icon(Icons.mic_none),
+      selectedIcon: Icon(Icons.mic),
+      label: Text('دیکته'),
+    ),
+    NavigationDrawerDestination(
+      icon: Icon(Icons.cloud_download_outlined),
+      selectedIcon: Icon(Icons.cloud_download),
+      label: Text('زبان‌ها'),
+    ),
+    NavigationDrawerDestination(
+      icon: Icon(Icons.history),
+      label: Text('تاریخچه'),
+    ),
+    NavigationDrawerDestination(
+      icon: Icon(Icons.tune),
+      label: Text('تنظیمات'),
+    ),
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -127,66 +169,134 @@ class _HomePageState extends State<HomePage> {
           HistoryView(controller: controller),
           SettingsView(controller: controller),
         ];
+        final narrow = MediaQuery.sizeOf(context).width < 680;
+        if (narrow) {
+          return Scaffold(
+            appBar: AppBar(
+              backgroundColor: const Color(0xFF0F141B),
+              elevation: 0,
+              title: Text(_titles[_index]),
+              actions: const [
+                Padding(
+                  padding: EdgeInsetsDirectional.only(end: 14),
+                  child: _BrandMark(size: 34),
+                ),
+              ],
+            ),
+            drawer: NavigationDrawer(
+              backgroundColor: const Color(0xFF0F141B),
+              selectedIndex: _index,
+              onDestinationSelected: (i) {
+                Navigator.of(context).pop();
+                setState(() => _index = i);
+              },
+              children: const [
+                Padding(
+                  padding: EdgeInsets.fromLTRB(22, 22, 22, 14),
+                  child: Row(
+                    children: [
+                      _BrandMark(),
+                      SizedBox(width: 10),
+                      Text('دیکته',
+                          style: TextStyle(
+                              fontSize: 18, fontWeight: FontWeight.w800)),
+                    ],
+                  ),
+                ),
+                ..._drawerDestinations,
+              ],
+            ),
+            body: SafeArea(child: pages[_index]),
+          );
+        }
         return Scaffold(
           body: SafeArea(
             child: Row(
               children: [
                 Expanded(child: pages[_index]),
-                NavigationRail(
-                  backgroundColor: const Color(0xFF0F141B),
-                  selectedIndex: _index,
-                  onDestinationSelected: (i) => setState(() => _index = i),
-                  labelType: NavigationRailLabelType.all,
-                  leading: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 18),
-                    child: Column(
-                      children: [
-                        Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFF2DD4A7), Color(0xFF0EA5E9)],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            borderRadius: BorderRadius.circular(13),
-                          ),
-                          child: const Icon(Icons.graphic_eq,
-                              color: Color(0xFF06121C)),
-                        ),
-                        const SizedBox(height: 6),
-                        const Text('دیکته',
-                            style: TextStyle(fontWeight: FontWeight.w700)),
-                      ],
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  width: _collapsed ? 84 : 220,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF0F141B),
+                    border: Border(
+                      left: BorderSide(color: Color(0xFF1B232D)),
                     ),
                   ),
-                  destinations: const [
-                    NavigationRailDestination(
-                      icon: Icon(Icons.mic_none),
-                      selectedIcon: Icon(Icons.mic),
-                      label: Text('دیکته'),
-                    ),
-                    NavigationRailDestination(
-                      icon: Icon(Icons.cloud_download_outlined),
-                      selectedIcon: Icon(Icons.cloud_download),
-                      label: Text('زبان‌ها'),
-                    ),
-                    NavigationRailDestination(
-                      icon: Icon(Icons.history),
-                      label: Text('تاریخچه'),
-                    ),
-                    NavigationRailDestination(
-                      icon: Icon(Icons.tune),
-                      label: Text('تنظیمات'),
-                    ),
-                  ],
+                  child: Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 14, 8, 4),
+                        child: Row(
+                          mainAxisAlignment: _collapsed
+                              ? MainAxisAlignment.center
+                              : MainAxisAlignment.start,
+                          children: [
+                            if (!_collapsed) ...[
+                              const _BrandMark(),
+                              const SizedBox(width: 8),
+                              const Expanded(
+                                child: Text('دیکته',
+                                    style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700)),
+                              ),
+                            ],
+                            IconButton(
+                              tooltip: _collapsed
+                                  ? 'نمایش منو'
+                                  : 'پنهان کردن منو',
+                              icon: Icon(_collapsed ? Icons.menu : Icons.menu_open,
+                                  size: 20),
+                              onPressed: () =>
+                                  setState(() => _collapsed = !_collapsed),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: NavigationRail(
+                          backgroundColor: Colors.transparent,
+                          extended: !_collapsed,
+                          minWidth: 72,
+                          minExtendedWidth: 220,
+                          selectedIndex: _index,
+                          onDestinationSelected: (i) => setState(() => _index = i),
+                          labelType: _collapsed ? NavigationRailLabelType.all : null,
+                          destinations: _destinations,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
         );
       },
+    );
+  }
+}
+
+class _BrandMark extends StatelessWidget {
+  final double size;
+  const _BrandMark({this.size = 40});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF2DD4A7), Color(0xFF0EA5E9)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(size * 0.3),
+      ),
+      child: Icon(Icons.graphic_eq, color: const Color(0xFF06121C), size: size * 0.52),
     );
   }
 }
@@ -204,7 +314,6 @@ class DictateView extends StatefulWidget {
 class _DictateViewState extends State<DictateView> {
   final DictationEditingController _text = DictationEditingController();
   String _applied = '';
-  bool _wasRecording = false;
 
   DictationController get c => widget.controller;
 
@@ -229,26 +338,46 @@ class _DictateViewState extends State<DictateView> {
 
   void _apply({bool force = false}) {
     final desired = c.text;
-    if (force || desired != _applied || c.recording != _wasRecording) {
-      final committed = c.committed.length;
-      final len = c.recording
-          ? (committed > desired.length ? desired.length : committed)
-          : desired.length;
+    final committedLen = c.recording ? c.committed.length : desired.length;
+    if (force || desired != _applied) {
+      final old = _text.value;
+      final oldText = old.text;
+      var offset = old.selection.isValid ? old.selection.extentOffset : desired.length;
+      if (force || oldText.isEmpty) {
+        offset = desired.length;
+      } else {
+        // Keep the cursor in place when recognition only changes the end.
+        var common = 0;
+        final minLen =
+            oldText.length < desired.length ? oldText.length : desired.length;
+        while (common < minLen &&
+            oldText.codeUnitAt(common) == desired.codeUnitAt(common)) {
+          common++;
+        }
+        if (offset >= common) offset += desired.length - oldText.length;
+      }
+      if (offset < 0) offset = 0;
+      if (offset > desired.length) offset = desired.length;
       _text.value = TextEditingValue(
         text: desired,
-        selection: TextSelection.collapsed(offset: desired.length),
+        selection: TextSelection.collapsed(offset: offset),
       );
-      _text.committedLength = len;
       _applied = desired;
-      _wasRecording = c.recording;
+    }
+    if (_text.committedLength != committedLen) {
+      _text.committedLength = committedLen;
     }
   }
 
   void _clear() {
-    if (c.recording) return;
+    _applied = '';
     c.clearText();
     _text.clear();
-    _applied = '';
+  }
+
+  void _onEdited(String value) {
+    _applied = value;
+    c.editText(value);
   }
 
   @override
@@ -347,11 +476,9 @@ class _DictateViewState extends State<DictateView> {
                             },
                           ),
                         IconButton(
-                          tooltip: c.recording
-                              ? 'در حین ضبط نمی‌شود پاک کرد'
-                              : 'پاک کردن',
+                          tooltip: 'پاک کردن',
                           icon: const Icon(Icons.delete_outline),
-                          onPressed: c.recording || _text.text.isEmpty ? null : _clear,
+                          onPressed: _text.text.isEmpty ? null : _clear,
                         ),
                       ],
                     ),
@@ -367,7 +494,7 @@ class _DictateViewState extends State<DictateView> {
                       ),
                       child: TextField(
                         controller: _text,
-                        readOnly: c.recording,
+                        onChanged: _onEdited,
                         maxLines: null,
                         minLines: 5,
                         textAlign: TextAlign.right,
@@ -426,7 +553,9 @@ class _DictateViewState extends State<DictateView> {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'میان‌بر Super+Alt+D از صفحهٔ تنظیمات نصب می‌شود. متن در کلیپ‌بورد کپی می‌شود؛ با Ctrl+V در هر برنامه‌ای بچسبانید.',
+                    Platform.isAndroid
+                        ? 'برای دیکته در هر برنامه‌ای، از تنظیمات این برنامه را به‌عنوان کیبورد گوشی فعال کنید و در کیبورد دکمهٔ میکروفون را بزنید.'
+                        : 'میان‌بر Super+Alt+D از صفحهٔ تنظیمات نصب می‌شود. متن در کلیپ‌بورد کپی می‌شود؛ با Ctrl+V در هر برنامه‌ای بچسبانید.',
                     style: TextStyle(
                         fontSize: 12,
                         color: Colors.white.withValues(alpha: 0.45)),
@@ -825,6 +954,141 @@ class HistoryView extends StatelessWidget {
   }
 }
 
+const MethodChannel _androidChannel = MethodChannel('system_dictation/android');
+
+class AndroidKeyboardCard extends StatefulWidget {
+  const AndroidKeyboardCard({super.key});
+
+  @override
+  State<AndroidKeyboardCard> createState() => _AndroidKeyboardCardState();
+}
+
+class _AndroidKeyboardCardState extends State<AndroidKeyboardCard> {
+  bool? _enabled;
+  bool? _selected;
+  bool? _mic;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    try {
+      final s = await _androidChannel
+          .invokeMapMethod<String, dynamic>('keyboardStatus');
+      if (!mounted) return;
+      setState(() {
+        _enabled = s?['enabled'] as bool?;
+        _selected = s?['selected'] as bool?;
+        _mic = s?['hasMic'] as bool?;
+      });
+    } catch (e, st) {
+      AppLog.w('ime', 'keyboardStatus failed: $e', e, st);
+    }
+  }
+
+  Future<void> _invoke(String method, String message) async {
+    try {
+      await _androidChannel.invokeMethod<void>(method);
+      if (!mounted) return;
+      _toast(context, message);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await _refresh();
+    } catch (e, st) {
+      AppLog.w('ime', '$method failed: $e', e, st);
+      if (mounted) _toast(context, 'انجام نشد: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.keyboard_alt_outlined, color: Color(0xFF2DD4A7)),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text('کیبورد آفلاین اندروید',
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                ),
+                IconButton(
+                  tooltip: 'بررسی دوباره',
+                  icon: const Icon(Icons.refresh, size: 20),
+                  onPressed: _refresh,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'این برنامه می‌تواند به‌عنوان کیبورد گوشی انتخاب شود. بعد از فعال‌سازی، در هر برنامه‌ای کیبورد «دیکته» را انتخاب کنید و دکمهٔ میکروفون را بزنید. متن در همان کادر ورودی نوشته می‌شود.',
+              style: TextStyle(color: Color(0xFF9AA7B5), height: 1.8),
+            ),
+            const SizedBox(height: 12),
+            _imeStatus(_enabled, 'کیبورد در تنظیمات فعال است', 'کیبورد هنوز فعال نشده'),
+            const SizedBox(height: 6),
+            _imeStatus(_selected, 'کیبورد فعلی: دیکته', 'کیبورد «دیکته» انتخاب نشده'),
+            const SizedBox(height: 6),
+            _imeStatus(_mic, 'اجازهٔ میکروفون داده شده', 'اجازهٔ میکروفون داده نشده'),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  onPressed: () => _invoke('openKeyboardSettings',
+                      'در تنظیمات، کیبورد «دیکته» را فعال کنید'),
+                  icon: const Icon(Icons.settings_suggest_outlined, size: 18),
+                  label: const Text('فعال‌سازی کیبورد'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _invoke(
+                      'showKeyboardPicker', 'کیبورد «دیکته» را انتخاب کنید'),
+                  icon: const Icon(Icons.swap_horiz, size: 18),
+                  label: const Text('انتخاب کیبورد'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () =>
+                      _invoke('requestMic', 'اجازهٔ میکروفون را تأیید کنید'),
+                  icon: const Icon(Icons.mic_none, size: 18),
+                  label: const Text('اجازهٔ میکروفون'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _imeStatus(bool? value, String yes, String no) {
+    final color = value == null
+        ? const Color(0xFF8C99A8)
+        : value
+            ? const Color(0xFF2DD4A7)
+            : const Color(0xFFFFB86B);
+    return Row(
+      children: [
+        _Dot(color: color),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            value == null ? 'در حال بررسی…' : (value ? yes : no),
+            style: TextStyle(fontSize: 12.5, color: color),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class SettingsView extends StatelessWidget {
   final DictationController controller;
   const SettingsView({super.key, required this.controller});
@@ -933,42 +1197,44 @@ class SettingsView extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Row(
-                  children: [
-                    Icon(Icons.keyboard_command_key, color: Color(0xFF2DD4A7)),
-                    SizedBox(width: 10),
-                    Text('میان‌بر صفحه‌کلید',
-                        style: TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.w700)),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                const Text(
-                  'با نصب میان‌بر، در هر برنامه‌ای Super+Alt+D را بزنید. ضبط شروع می‌شود؛ دوباره بزنید تا تمام شود. متن در کلیپ‌بورد کپی می‌شود و یک اعلان می‌آید.',
-                  style:
-                      TextStyle(color: Color(0xFF9AA7B5), height: 1.8),
-                ),
-                const SizedBox(height: 14),
-                FilledButton.icon(
-                  onPressed: () async {
-                    final ok = await _installShortcut();
-                    if (!context.mounted) return;
-                    _toast(context,
-                        ok ? 'میان‌بر نصب شد: Super+Alt+D' : 'نصب میان‌بر ناموفق بود');
-                  },
-                  icon: const Icon(Icons.add_link),
-                  label: const Text('نصب میان‌بر روی GNOME'),
-                ),
-              ],
+        if (Platform.isAndroid)
+          const AndroidKeyboardCard()
+        else
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.keyboard_command_key, color: Color(0xFF2DD4A7)),
+                      SizedBox(width: 10),
+                      Text('میان‌بر صفحه‌کلید',
+                          style: TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.w700)),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'با نصب میان‌بر، در هر برنامه‌ای Super+Alt+D را بزنید. ضبط شروع می‌شود؛ دوباره بزنید تا تمام شود. متن در کلیپ‌بورد کپی می‌شود و یک اعلان می‌آید.',
+                    style: TextStyle(color: Color(0xFF9AA7B5), height: 1.8),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    onPressed: () async {
+                      final ok = await _installShortcut();
+                      if (!context.mounted) return;
+                      _toast(context,
+                          ok ? 'میان‌بر نصب شد: Super+Alt+D' : 'نصب میان‌بر ناموفق بود');
+                    },
+                    icon: const Icon(Icons.add_link),
+                    label: const Text('نصب میان‌بر روی GNOME'),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
         const SizedBox(height: 16),
         Card(
           child: Padding(

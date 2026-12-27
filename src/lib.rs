@@ -4,6 +4,8 @@
 
 pub mod audio;
 mod ffi;
+#[cfg(target_os = "android")]
+mod jni;
 
 use std::path::{Path, PathBuf};
 use tinyasr::{Event, Models, Options, Session, Transcription, Word};
