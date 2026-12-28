@@ -356,7 +356,7 @@ class DictationImeService : InputMethodService() {
     private var backspaceStartX = 0f
     private var backspaceMoved = false
 
-    private fun handleBackspaceTouch(v: View, event: MotionEvent): Boolean {
+    private fun handleBackspaceTouch(v: View, event: MotionEvent): Boolean =
         when (event.action) {
             MotionEvent.ACTION_DOWN -> {
                 backspaceStartX = event.x
