@@ -420,6 +420,75 @@ class _DictateViewState extends State<DictateView> {
     }
   }
 
+  KeyEventResult _handleArrowKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.arrowLeft &&
+        key != LogicalKeyboardKey.arrowRight) {
+      return KeyEventResult.ignored;
+    }
+    // Flutter renders RTL text but moves the cursor in logical order, so the
+    // arrow keys feel reversed. Swap them for visual movement.
+    final moveRight = key == LogicalKeyboardKey.arrowLeft;
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+    final ctrl = HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isMetaPressed;
+    _moveCursorVisual(moveRight, shift, ctrl);
+    return KeyEventResult.handled;
+  }
+
+  void _moveCursorVisual(bool moveRight, bool shift, bool ctrl) {
+    final value = _text.value;
+    final sel = value.selection;
+    if (!sel.isValid) return;
+    int base = sel.baseOffset;
+    int extent = sel.extentOffset;
+    if (!sel.isCollapsed && !shift) {
+      if (moveRight) {
+        base = extent = sel.end;
+      } else {
+        base = extent = sel.start;
+      }
+    }
+    int next = extent;
+    final text = value.text;
+    final len = text.length;
+    if (moveRight) {
+      if (ctrl) {
+        // Move to start of next word.
+        int i = extent;
+        while (i < len && text[i] == ' ') {
+          i++;
+        }
+        while (i < len && text[i] != ' ') {
+          i++;
+        }
+        next = i;
+      } else {
+        next = (extent + 1).clamp(0, len);
+      }
+    } else {
+      if (ctrl) {
+        int i = extent;
+        while (i > 0 && text[i - 1] == ' ') {
+          i--;
+        }
+        while (i > 0 && text[i - 1] != ' ') {
+          i--;
+        }
+        next = i;
+      } else {
+        next = (extent - 1).clamp(0, len);
+      }
+    }
+    final newSel = shift
+        ? TextSelection(baseOffset: base, extentOffset: next)
+        : TextSelection.collapsed(offset: next);
+    _text.value = value.copyWith(selection: newSel);
+  }
+
   @override
   Widget build(BuildContext context) {
     final busy = c.loading || c.preparing;
@@ -532,7 +601,9 @@ class _DictateViewState extends State<DictateView> {
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(color: const Color(0xFF1F2833)),
                       ),
-                      child: TextField(
+                      child: Focus(
+                        onKeyEvent: _handleArrowKey,
+                        child: TextField(
                         controller: _text,
                         onChanged: _onEdited,
                         maxLines: null,
@@ -555,6 +626,7 @@ class _DictateViewState extends State<DictateView> {
                           contentPadding: EdgeInsets.zero,
                         ),
                       ),
+                    ),
                     ),
                     const SizedBox(height: 10),
                     Row(
