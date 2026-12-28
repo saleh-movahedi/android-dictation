@@ -395,19 +395,19 @@ class DictationImeService : InputMethodService() {
         var delay = 320L
         val runnable = object : Runnable {
             override fun run() {
-                key { deleteBackspace(it) }
+                this@DictationImeService.key { deleteBackspace(it) }
                 delay = (delay * 0.7).toLong().coerceAtLeast(25L)
-                backspaceRepeat = this
-                main.postDelayed(this, delay)
+                this@DictationImeService.backspaceRepeat = this
+                this@DictationImeService.main.postDelayed(this, delay)
             }
         }
-        backspaceRepeat = runnable
-        main.postDelayed(runnable, 320L)
+        this@DictationImeService.backspaceRepeat = runnable
+        this@DictationImeService.main.postDelayed(runnable, 320L)
     }
 
     private fun stopBackspaceRepeat() {
-        backspaceRepeat?.let { main.removeCallbacks(it) }
-        backspaceRepeat = null
+        this@DictationImeService.backspaceRepeat?.let { this@DictationImeService.main.removeCallbacks(it) }
+        this@DictationImeService.backspaceRepeat = null
     }
 
     private fun key(action: (InputConnection) -> Unit) {
