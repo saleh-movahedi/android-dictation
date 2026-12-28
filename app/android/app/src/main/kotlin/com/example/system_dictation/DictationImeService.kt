@@ -227,6 +227,10 @@ class DictationImeService : InputMethodService() {
         }
         val space = smallButton("فاصله", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
         space.setOnClickListener { key { it.commitText(" ", 1) } }
+        space.setOnLongClickListener {
+            key { it.commitText(".", 1); it.commitText(" ", 1) }
+            true
+        }
         val enter = smallButton("↵", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7")).apply {
             textSize = 22f
             setPadding(dp(22), dp(6), dp(22), dp(6))
