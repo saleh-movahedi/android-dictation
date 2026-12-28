@@ -335,6 +335,7 @@ class DictateView extends StatefulWidget {
 
 class _DictateViewState extends State<DictateView> {
   final DictationEditingController _text = DictationEditingController();
+  final FocusNode _fieldFocus = FocusNode();
   String _applied = '';
 
   DictationController get c => widget.controller;
@@ -343,12 +344,14 @@ class _DictateViewState extends State<DictateView> {
   void initState() {
     super.initState();
     c.addListener(_sync);
+    _fieldFocus.onKeyEvent = _handleArrowKey;
     _apply(force: true);
   }
 
   @override
   void dispose() {
     c.removeListener(_sync);
+    _fieldFocus.dispose();
     _text.dispose();
     super.dispose();
   }
@@ -437,11 +440,7 @@ class _DictateViewState extends State<DictateView> {
     final shift = HardwareKeyboard.instance.isShiftPressed;
     final ctrl = HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isMetaPressed;
-    // The arrow-key action is registered by EditableText, which is a child of
-    // this Focus wrapper. Look up the focused EditableText's context so the
-    // action is actually found and invoked (otherwise the default, un-swapped
-    // handling runs and the keys feel like English).
-    final ctx = FocusManager.instance.primaryFocus?.context ?? node.context;
+    final ctx = node.context;
     if (ctx == null) return KeyEventResult.ignored;
     Intent intent;
     if (ctrl) {
@@ -575,10 +574,8 @@ class _DictateViewState extends State<DictateView> {
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(color: const Color(0xFF1F2833)),
                       ),
-                      child: Focus(
-                        canRequestFocus: false,
-                        onKeyEvent: _handleArrowKey,
-                        child: TextField(
+                      child: TextField(
+                        focusNode: _fieldFocus,
                         controller: _text,
                         onChanged: _onEdited,
                         maxLines: null,
@@ -601,7 +598,6 @@ class _DictateViewState extends State<DictateView> {
                           contentPadding: EdgeInsets.zero,
                         ),
                       ),
-                    ),
                     ),
                     const SizedBox(height: 10),
                     Row(
