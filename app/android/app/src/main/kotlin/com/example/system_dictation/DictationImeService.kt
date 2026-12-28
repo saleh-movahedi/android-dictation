@@ -155,7 +155,13 @@ class DictationImeService : InputMethodService() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        val backspace = smallButton("⌫", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
+        val backspace = smallButton("⌫", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7")).apply {
+            textSize = 20f
+            setPadding(dp(18), dp(6), dp(18), dp(6))
+            layoutParams = LinearLayout.LayoutParams(dp(58), dp(46)).apply {
+                marginStart = dp(5); marginEnd = dp(5)
+            }
+        }
         backspace.setOnTouchListener { v, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -173,7 +179,13 @@ class DictationImeService : InputMethodService() {
         }
         val space = smallButton("فاصله", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
         space.setOnClickListener { key { it.commitText(" ", 1) } }
-        val enter = smallButton("↵", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
+        val enter = smallButton("↵", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7")).apply {
+            textSize = 20f
+            setPadding(dp(18), dp(6), dp(18), dp(6))
+            layoutParams = LinearLayout.LayoutParams(dp(58), dp(46)).apply {
+                marginStart = dp(5); marginEnd = dp(5)
+            }
+        }
         enter.setOnClickListener { key { it.commitText("\n", 1) } }
         val switchIme = smallButton("کیبورد", Color.parseColor("#151B24"), Color.parseColor("#9AA7B5"))
         switchIme.setOnClickListener {

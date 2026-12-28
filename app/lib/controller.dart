@@ -333,7 +333,7 @@ class DictationController extends ChangeNotifier {
     _commands = null;
   }
 
-  /// Append newly finalized words of the current session to the box text.
+  /// Merge newly finalized words of the current session into the box text.
   void _applySessionCommitted(String sessionCommitted) {
     final beforeCommitted = committed;
     final beforeLast = _lastSessionCommitted;
@@ -341,30 +341,55 @@ class DictationController extends ChangeNotifier {
       AppLog.i('dictation', 'applySessionCommitted: no change (same as last)');
       return;
     }
-    String delta;
+    // If the new session text is already in the box, do not add it again.
+    if (sessionCommitted.isNotEmpty && committed.contains(sessionCommitted)) {
+      _lastSessionCommitted = sessionCommitted;
+      AppLog.i('dictation', 'applySessionCommitted branch=already-present last="${beforeLast.replaceAll('\n', '\\n')}" session="${sessionCommitted.replaceAll('\n', '\\n')}" committedBefore="${beforeCommitted.replaceAll('\n', '\\n')}" committedAfter="${committed.replaceAll('\n', '\\n')}"');
+      return;
+    }
+
     String branch;
-    if (sessionCommitted.startsWith(_lastSessionCommitted)) {
-      delta = sessionCommitted.substring(_lastSessionCommitted.length);
+    String newCommitted = committed;
+    if (_lastSessionCommitted.isEmpty) {
+      branch = 'first';
+      if (sessionCommitted.isNotEmpty) {
+        newCommitted = _joinText(newCommitted, sessionCommitted);
+      }
+    } else if (sessionCommitted.startsWith(_lastSessionCommitted)) {
       branch = 'append';
+      final delta = sessionCommitted.substring(_lastSessionCommitted.length).trim();
+      if (delta.isNotEmpty && !newCommitted.trim().endsWith(delta)) {
+        newCommitted = _joinText(newCommitted, delta);
+      }
     } else if (_lastSessionCommitted.startsWith(sessionCommitted)) {
-      // Engine committed shrank (a Replace event); nothing new to add.
-      delta = '';
       branch = 'shrank';
-    } else if (committed.contains(sessionCommitted)) {
-      // Already present in the box (e.g. user kept it); do not duplicate.
-      delta = '';
-      branch = 'already-present';
+      // Remove the words that the engine dropped, if they are still at the end.
+      final dropped = _lastSessionCommitted.substring(sessionCommitted.length);
+      if (dropped.isNotEmpty && newCommitted.endsWith(dropped)) {
+        newCommitted = newCommitted.substring(0, newCommitted.length - dropped.length);
+        if (sessionCommitted.isNotEmpty) {
+          newCommitted = _joinText(newCommitted, sessionCommitted);
+        }
+      }
     } else {
-      delta = sessionCommitted;
-      branch = 'full-delta';
+      branch = 'replace';
+      // The engine revised the session text. Replace the old session text in the
+      // box instead of appending the whole new text (which would duplicate).
+      final idx = newCommitted.lastIndexOf(_lastSessionCommitted);
+      if (idx >= 0) {
+        newCommitted = newCommitted.substring(0, idx) +
+            sessionCommitted +
+            newCommitted.substring(idx + _lastSessionCommitted.length);
+      } else if (!newCommitted.contains(sessionCommitted)) {
+        newCommitted = _joinText(newCommitted, sessionCommitted);
+      }
     }
+
     _lastSessionCommitted = sessionCommitted;
-    delta = delta.trim();
-    final appended = delta.isNotEmpty && !committed.trim().endsWith(delta);
-    if (appended) {
-      committed = _joinText(committed, delta);
+    if (newCommitted != committed) {
+      committed = newCommitted;
     }
-    AppLog.i('dictation', 'applySessionCommitted branch=$branch last="${beforeLast.replaceAll('\n', '\\n')}" session="${sessionCommitted.replaceAll('\n', '\\n')}" delta="${delta.replaceAll('\n', '\\n')}" appended=$appended committedBefore="${beforeCommitted.replaceAll('\n', '\\n')}" committedAfter="${committed.replaceAll('\n', '\\n')}"');
+    AppLog.i('dictation', 'applySessionCommitted branch=$branch last="${beforeLast.replaceAll('\n', '\\n')}" session="${sessionCommitted.replaceAll('\n', '\\n')}" committedBefore="${beforeCommitted.replaceAll('\n', '\\n')}" committedAfter="${committed.replaceAll('\n', '\\n')}"');
   }
 
   /// The user typed in the text box, also allowed while recording.

@@ -338,13 +338,31 @@ class _DictateViewState extends State<DictateView> {
   final FocusNode _fieldFocus = FocusNode();
   String _applied = '';
 
+  static final Map<ShortcutActivator, Intent> _rtlArrowShortcuts = {
+    SingleActivator(LogicalKeyboardKey.arrowLeft):
+        const ExtendSelectionByCharacterIntent(forward: true, collapseSelection: true),
+    SingleActivator(LogicalKeyboardKey.arrowRight):
+        const ExtendSelectionByCharacterIntent(forward: false, collapseSelection: true),
+    SingleActivator(LogicalKeyboardKey.arrowLeft, shift: true):
+        const ExtendSelectionByCharacterIntent(forward: true, collapseSelection: false),
+    SingleActivator(LogicalKeyboardKey.arrowRight, shift: true):
+        const ExtendSelectionByCharacterIntent(forward: false, collapseSelection: false),
+    SingleActivator(LogicalKeyboardKey.arrowLeft, control: true):
+        const ExtendSelectionToNextWordBoundaryIntent(forward: true, collapseSelection: true),
+    SingleActivator(LogicalKeyboardKey.arrowRight, control: true):
+        const ExtendSelectionToNextWordBoundaryIntent(forward: false, collapseSelection: true),
+    SingleActivator(LogicalKeyboardKey.arrowLeft, control: true, shift: true):
+        const ExtendSelectionToNextWordBoundaryOrCaretLocationIntent(forward: true),
+    SingleActivator(LogicalKeyboardKey.arrowRight, control: true, shift: true):
+        const ExtendSelectionToNextWordBoundaryOrCaretLocationIntent(forward: false),
+  };
+
   DictationController get c => widget.controller;
 
   @override
   void initState() {
     super.initState();
     c.addListener(_sync);
-    _fieldFocus.onKeyEvent = _handleArrowKey;
     _apply(force: true);
   }
 
@@ -421,45 +439,6 @@ class _DictateViewState extends State<DictateView> {
     } else {
       c.editText(value);
     }
-  }
-
-  KeyEventResult _handleArrowKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
-      return KeyEventResult.ignored;
-    }
-    final key = event.logicalKey;
-    if (key != LogicalKeyboardKey.arrowLeft &&
-        key != LogicalKeyboardKey.arrowRight) {
-      return KeyEventResult.ignored;
-    }
-    // Flutter renders RTL text but moves the cursor in logical order, so the
-    // arrow keys feel reversed. Swap them for visual movement. Delegate the
-    // actual selection change to Flutter's own actions so word/selection
-    // behaviour stays correct (including Shift/Ctrl combinations).
-    final forward = key == LogicalKeyboardKey.arrowLeft;
-    final shift = HardwareKeyboard.instance.isShiftPressed;
-    final ctrl = HardwareKeyboard.instance.isControlPressed ||
-        HardwareKeyboard.instance.isMetaPressed;
-    final ctx = node.context;
-    if (ctx == null) return KeyEventResult.ignored;
-    Intent intent;
-    if (ctrl) {
-      if (shift) {
-        intent = ExtendSelectionToNextWordBoundaryOrCaretLocationIntent(
-            forward: forward);
-      } else {
-        intent = ExtendSelectionToNextWordBoundaryIntent(
-            forward: forward, collapseSelection: true);
-      }
-    } else if (shift) {
-      intent = ExtendSelectionByCharacterIntent(
-          forward: forward, collapseSelection: false);
-    } else {
-      intent = ExtendSelectionByCharacterIntent(
-          forward: forward, collapseSelection: true);
-    }
-    final result = Actions.maybeInvoke(ctx, intent);
-    return result == null ? KeyEventResult.ignored : KeyEventResult.handled;
   }
 
   @override
@@ -574,9 +553,11 @@ class _DictateViewState extends State<DictateView> {
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(color: const Color(0xFF1F2833)),
                       ),
-                      child: TextField(
-                        focusNode: _fieldFocus,
-                        controller: _text,
+                      child: Shortcuts(
+                        shortcuts: _rtlArrowShortcuts,
+                        child: TextField(
+                          focusNode: _fieldFocus,
+                          controller: _text,
                         onChanged: _onEdited,
                         maxLines: null,
                         minLines: 5,
@@ -597,6 +578,7 @@ class _DictateViewState extends State<DictateView> {
                           isDense: true,
                           contentPadding: EdgeInsets.zero,
                         ),
+                      ),
                       ),
                     ),
                     const SizedBox(height: 10),
