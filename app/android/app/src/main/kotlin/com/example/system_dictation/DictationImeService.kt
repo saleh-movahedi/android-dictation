@@ -1,6 +1,8 @@
 package com.example.system_dictation
 
 import android.Manifest
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -20,7 +22,9 @@ import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.LinearLayout
@@ -59,6 +63,8 @@ class DictationImeService : InputMethodService() {
     private var lastComposingLen = 0
     private var lastComposingText: String? = null
     private var backspaceRepeat: Runnable? = null
+    private var suggestionBar: LinearLayout? = null
+    private var suggestionText: TextView? = null
 
     private val tag = "Dictation"
 
@@ -129,6 +135,23 @@ class DictationImeService : InputMethodService() {
         close.setOnClickListener { requestHideSelf(0) }
         top.addView(close)
         root.addView(top)
+
+        // Suggestion / clipboard bar.
+        suggestionBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(Color.parseColor("#151B24"), 10)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            visibility = View.GONE
+        }
+        suggestionText = label("", 12, Color.parseColor("#9AA7B5"))
+        suggestionBar!!.addView(suggestionText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val pasteBtn = smallButton("پیست", Color.parseColor("#2DD4A7"), Color.parseColor("#06121C"))
+        pasteBtn.setOnClickListener { pasteClipboard() }
+        suggestionBar!!.addView(pasteBtn)
+        root.addView(suggestionBar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(6); bottomMargin = dp(4) })
 
         // Live preview of the current dictation.
         previewView = TextView(this).apply {
@@ -548,7 +571,55 @@ class DictationImeService : InputMethodService() {
     }
 
     /// Update the preview and status. A null status keeps the old status.
+    private fun refreshSuggestion() {
+        val bar = suggestionBar ?: return
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val desc = cm.primaryClipDescription
+        val hasImage = desc?.hasMimeType("image/*") == true
+        if (hasImage) {
+            suggestionText?.text = "تصویر در کلیپ‌بورد — برای پیست بزنید"
+            bar.visibility = View.VISIBLE
+            bar.tag = "image"
+        } else {
+            val text = cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+            if (!text.isNullOrEmpty()) {
+                val preview = if (text.length > 40) text.substring(0, 40) + "…" else text
+                suggestionText?.text = "کلیپ‌بورد: $preview"
+                bar.visibility = View.VISIBLE
+                bar.tag = "text"
+            } else {
+                bar.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun pasteClipboard() {
+        val ic = currentInputConnection ?: return
+        val bar = suggestionBar ?: return
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        if (bar.tag == "image") {
+            val clip = cm.primaryClip ?: return
+            val uri = clip.getItemAt(0).uri
+            if (uri != null) {
+                try {
+                    val info = InputContentInfo(uri, ClipDescription("image", arrayOf("image/*")), null)
+                    val ok = ic.commitContent(info, 0, null)
+                    if (!ok) {
+                        val t = clip.getItemAt(0).text?.toString()
+                        if (!t.isNullOrEmpty()) ic.commitText(t, 1)
+                    }
+                } catch (e: Throwable) {
+                    Log.e(tag, "E/ime: commitContent failed: $e")
+                }
+            }
+        } else {
+            val text = cm.primaryClip?.getItemAt(0)?.text?.toString()
+            if (!text.isNullOrEmpty()) ic.commitText(text, 1)
+        }
+    }
+
     private fun updateUi(status: String?, preview: String?) {
+        refreshSuggestion()
         statusView?.text = status ?: statusText()
         micButton?.apply {
             if (recording.get()) {
@@ -599,6 +670,11 @@ class DictationImeService : InputMethodService() {
         if (recording.get()) return "در حال ضبط… برای پایان روی توقف بزنید"
         if (busy) return "لطفاً صبر کنید…"
         return "آماده است"
+    }
+
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        refreshSuggestion()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
