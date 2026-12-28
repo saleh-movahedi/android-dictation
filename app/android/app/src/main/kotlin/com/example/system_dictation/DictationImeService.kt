@@ -18,6 +18,7 @@ import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.util.Log
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
@@ -56,6 +57,7 @@ class DictationImeService : InputMethodService() {
     private var committing = false
     private var lastComposingLen = 0
     private var lastComposingText: String? = null
+    private var backspaceRepeat: Runnable? = null
 
     private val tag = "Dictation"
 
@@ -154,7 +156,21 @@ class DictationImeService : InputMethodService() {
             gravity = Gravity.CENTER
         }
         val backspace = smallButton("⌫", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
-        backspace.setOnClickListener { key { it.deleteSurroundingText(1, 0) } }
+        backspace.setOnTouchListener { v, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    key { it.deleteSurroundingText(1, 0) }
+                    startBackspaceRepeat()
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    stopBackspaceRepeat()
+                    v.performClick()
+                    true
+                }
+                else -> false
+            }
+        }
         val space = smallButton("فاصله", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
         space.setOnClickListener { key { it.commitText(" ", 1) } }
         val enter = smallButton("↵", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
@@ -200,6 +216,25 @@ class DictationImeService : InputMethodService() {
 
         updateUi("برای دیکته روی میکروفون بزنید", "")
         return root
+    }
+
+    private fun startBackspaceRepeat() {
+        var delay = 300L
+        val runnable = object : Runnable {
+            override fun run() {
+                key { it.deleteSurroundingText(1, 0) }
+                delay = (delay * 0.8).toLong().coerceAtLeast(40L)
+                backspaceRepeat = this
+                main.postDelayed(this, delay)
+            }
+        }
+        backspaceRepeat = runnable
+        main.postDelayed(runnable, 300L)
+    }
+
+    private fun stopBackspaceRepeat() {
+        backspaceRepeat?.let { main.removeCallbacks(it) }
+        backspaceRepeat = null
     }
 
     private fun key(action: (InputConnection) -> Unit) {
@@ -421,22 +456,12 @@ class DictationImeService : InputMethodService() {
     }
 
     private fun showLive(committed: String, partial: String) {
+        // Keep the dictated text in the keyboard's own preview while recording.
+        // It is transferred to the input field only once, when dictation ends.
+        // This avoids conflicts if the host app (e.g. Telegram) clears its field
+        // (for example when the user presses send) during dictation.
         val text = joinText(committed, partial)
         updateUi(null, text)
-        val ic = currentInputConnection ?: return
-        val composing = fieldPrefix + text
-        // If our previous composing text is still in the field (or was committed
-        // by the host), remove it first so we never write the text twice.
-        val prev = lastComposingText
-        if (lastComposingLen > 0 && prev != null) {
-            val before = ic.getTextBeforeCursor(lastComposingLen + 2, 0)?.toString() ?: ""
-            if (before.endsWith(prev)) {
-                ic.deleteSurroundingText(lastComposingLen, 0)
-            }
-        }
-        ic.setComposingText(composing, 1)
-        lastComposingText = composing
-        lastComposingLen = composing.length
     }
 
     private fun finishDictation(finalText: String) {
