@@ -430,63 +430,33 @@ class _DictateViewState extends State<DictateView> {
       return KeyEventResult.ignored;
     }
     // Flutter renders RTL text but moves the cursor in logical order, so the
-    // arrow keys feel reversed. Swap them for visual movement.
-    final moveRight = key == LogicalKeyboardKey.arrowLeft;
+    // arrow keys feel reversed. Swap them for visual movement. Delegate the
+    // actual selection change to Flutter's own actions so word/selection
+    // behaviour stays correct (including Shift/Ctrl combinations).
+    final forward = key == LogicalKeyboardKey.arrowLeft;
     final shift = HardwareKeyboard.instance.isShiftPressed;
     final ctrl = HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isMetaPressed;
-    _moveCursorVisual(moveRight, shift, ctrl);
-    return KeyEventResult.handled;
-  }
-
-  void _moveCursorVisual(bool moveRight, bool shift, bool ctrl) {
-    final value = _text.value;
-    final sel = value.selection;
-    if (!sel.isValid) return;
-    int base = sel.baseOffset;
-    int extent = sel.extentOffset;
-    if (!sel.isCollapsed && !shift) {
-      if (moveRight) {
-        base = extent = sel.end;
+    final ctx = node.context;
+    if (ctx == null) return KeyEventResult.ignored;
+    Intent intent;
+    if (ctrl) {
+      if (shift) {
+        intent = ExtendSelectionToNextWordBoundaryOrCaretLocationIntent(
+            forward: forward);
       } else {
-        base = extent = sel.start;
+        intent = ExtendSelectionToNextWordBoundaryIntent(
+            forward: forward, collapseSelection: true);
       }
-    }
-    int next = extent;
-    final text = value.text;
-    final len = text.length;
-    if (moveRight) {
-      if (ctrl) {
-        // Move to start of next word.
-        int i = extent;
-        while (i < len && text[i] == ' ') {
-          i++;
-        }
-        while (i < len && text[i] != ' ') {
-          i++;
-        }
-        next = i;
-      } else {
-        next = (extent + 1).clamp(0, len);
-      }
+    } else if (shift) {
+      intent = ExtendSelectionByCharacterIntent(
+          forward: forward, collapseSelection: false);
     } else {
-      if (ctrl) {
-        int i = extent;
-        while (i > 0 && text[i - 1] == ' ') {
-          i--;
-        }
-        while (i > 0 && text[i - 1] != ' ') {
-          i--;
-        }
-        next = i;
-      } else {
-        next = (extent - 1).clamp(0, len);
-      }
+      intent = ExtendSelectionByCharacterIntent(
+          forward: forward, collapseSelection: true);
     }
-    final newSel = shift
-        ? TextSelection(baseOffset: base, extentOffset: next)
-        : TextSelection.collapsed(offset: next);
-    _text.value = value.copyWith(selection: newSel);
+    final result = Actions.maybeInvoke(ctx, intent);
+    return result == null ? KeyEventResult.ignored : KeyEventResult.handled;
   }
 
   @override

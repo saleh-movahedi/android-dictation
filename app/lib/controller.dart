@@ -62,6 +62,12 @@ class DictationController extends ChangeNotifier {
 
   void refresh() => notifyListeners();
 
+  void _playSound(String id) {
+    if (!Platform.isLinux) return;
+    unawaited(Process.run('canberra-gtk-play', ['-i', id])
+        .catchError((_) => ProcessResult(0, 0, '', '')));
+  }
+
   Pack? installedPackFor(String code) {
     for (final p in repo.installedPacks) {
       if (p.languages.contains(code)) return p;
@@ -167,6 +173,7 @@ class DictationController extends ChangeNotifier {
     recording = true;
     preparing = false;
     notifyListeners();
+    _playSound('message');
   }
 
   Future<void> stop() async {
@@ -233,6 +240,7 @@ class DictationController extends ChangeNotifier {
               'در برنامهٔ فعال Ctrl+V را بزنید',
             ]).catchError((_) => ProcessResult(0, 0, '', ''));
           }
+          _playSound('complete');
         }
         _viaShortcut = false;
         notifyListeners();
