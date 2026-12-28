@@ -353,33 +353,19 @@ class DictationImeService : InputMethodService() {
         punctBarRef?.visibility = if (mode == 0) View.VISIBLE else View.GONE
     }
 
-    private var backspaceStartX = 0f
-    private var backspaceMoved = false
-
-    private fun handleBackspaceTouch(v: View, event: MotionEvent): Boolean =
+    private fun handleBackspaceTouch(v: View, event: MotionEvent): Boolean {
         when (event.action) {
             MotionEvent.ACTION_DOWN -> {
-                backspaceStartX = event.x
-                backspaceMoved = false
                 key { deleteBackspace(it) }
                 startBackspaceRepeat()
-                true
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (!backspaceMoved && backspaceStartX - event.x > dp(40)) {
-                    backspaceMoved = true
-                    stopBackspaceRepeat()
-                    deleteWord()
-                }
-                true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 stopBackspaceRepeat()
                 v.performClick()
-                true
             }
-            else -> false
         }
+        return true
+    }
     }
 
     private fun deleteBackspace(ic: InputConnection) {
@@ -409,11 +395,10 @@ class DictationImeService : InputMethodService() {
         var delay = 320L
         val runnable = object : Runnable {
             override fun run() {
-                if (this@DictationImeService.backspaceMoved) return
-                this@DictationImeService.key { deleteBackspace(it) }
+                key { deleteBackspace(it) }
                 delay = (delay * 0.7).toLong().coerceAtLeast(25L)
-                this@DictationImeService.backspaceRepeat = this
-                this@DictationImeService.main.postDelayed(this, delay)
+                backspaceRepeat = this
+                main.postDelayed(this, delay)
             }
         }
         backspaceRepeat = runnable
