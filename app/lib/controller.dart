@@ -62,6 +62,38 @@ class DictationController extends ChangeNotifier {
 
   void refresh() => notifyListeners();
 
+  Future<void> _setClipboard(String text) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } catch (e, st) {
+      AppLog.w('clipboard', 'Clipboard.setData failed: $e', e, st);
+    }
+    if (!Platform.isLinux) return;
+    // When the app is not focused (e.g. global shortcut), Flutter's clipboard
+    // may not persist on Wayland/X11. Use a system clipboard tool as well.
+    final candidates = <List<String>>[
+      ['wl-copy'],
+      ['xclip', '-selection', 'clipboard'],
+      ['xsel', '--clipboard', '--input'],
+    ];
+    for (final cmd in candidates) {
+      try {
+        final p = await Process.start(cmd.first, cmd.sublist(1));
+        p.stdin.write(text);
+        await p.stdin.close();
+        unawaited(p.exitCode.then(
+          (c) => AppLog.i('clipboard', '${cmd.first} exited $c'),
+          onError: (e) => AppLog.w('clipboard', '${cmd.first} error: $e'),
+        ));
+        AppLog.i('clipboard', 'clipboard set via ${cmd.first}');
+        return;
+      } catch (e) {
+        // Tool not available; try the next one.
+      }
+    }
+    AppLog.w('clipboard', 'no system clipboard tool available');
+  }
+
   void _playSound(String id) {
     if (!Platform.isLinux) return;
     unawaited(Process.run('canberra-gtk-play', ['-i', id])
@@ -97,6 +129,7 @@ class DictationController extends ChangeNotifier {
   }
 
   Future<void> start() async {
+    AppLog.i('dictation', 'start lang=$lang viaShortcut=$_viaShortcut committed="${committed.replaceAll('\n', '\\n')}"');
     if (recording || loading || preparing) return;
     final pack = installedPackFor(lang);
     if (pack == null) {
@@ -177,6 +210,7 @@ class DictationController extends ChangeNotifier {
   }
 
   Future<void> stop() async {
+    AppLog.i('dictation', 'stop viaShortcut=$_viaShortcut committed="${committed.replaceAll('\n', '\\n')}" partial="${partial.replaceAll('\n', '\\n')}"');
     if (_stopCompleter != null) {
       await _stopCompleter!.future;
       return;
@@ -210,6 +244,7 @@ class DictationController extends ChangeNotifier {
         _readyCompleter?.complete();
         _readyCompleter = null;
       case 'state':
+        AppLog.i('dictation', 'state sessionCommitted="${(msg[1] as String).replaceAll('\n', '\\n')}" partial="${(msg[2] as String).replaceAll('\n', '\\n')}"');
         _applySessionCommitted(msg[1] as String);
         partial = msg[2] as String;
         notifyListeners();
@@ -227,10 +262,11 @@ class DictationController extends ChangeNotifier {
         recording = false;
         _stopCompleter?.complete();
         _cleanupWorker();
+        AppLog.i('dictation', 'done finalText="${finalText.replaceAll('\n', '\\n')}" committed="${committed.replaceAll('\n', '\\n')}" viaShortcut=$_viaShortcut autoCopy=${store.settings.autoCopy}');
         if (finalText.isNotEmpty) {
           store.addHistory(finalText);
           if (store.settings.autoCopy || _viaShortcut) {
-            Clipboard.setData(ClipboardData(text: committed));
+            _setClipboard(committed);
           }
           if (_viaShortcut && Platform.isLinux) {
             Process.run('notify-send', [
@@ -299,24 +335,36 @@ class DictationController extends ChangeNotifier {
 
   /// Append newly finalized words of the current session to the box text.
   void _applySessionCommitted(String sessionCommitted) {
-    if (sessionCommitted == _lastSessionCommitted) return;
+    final beforeCommitted = committed;
+    final beforeLast = _lastSessionCommitted;
+    if (sessionCommitted == _lastSessionCommitted) {
+      AppLog.i('dictation', 'applySessionCommitted: no change (same as last)');
+      return;
+    }
     String delta;
+    String branch;
     if (sessionCommitted.startsWith(_lastSessionCommitted)) {
       delta = sessionCommitted.substring(_lastSessionCommitted.length);
+      branch = 'append';
     } else if (_lastSessionCommitted.startsWith(sessionCommitted)) {
       // Engine committed shrank (a Replace event); nothing new to add.
       delta = '';
+      branch = 'shrank';
     } else if (committed.contains(sessionCommitted)) {
       // Already present in the box (e.g. user kept it); do not duplicate.
       delta = '';
+      branch = 'already-present';
     } else {
       delta = sessionCommitted;
+      branch = 'full-delta';
     }
     _lastSessionCommitted = sessionCommitted;
     delta = delta.trim();
-    if (delta.isNotEmpty && !committed.trim().endsWith(delta)) {
+    final appended = delta.isNotEmpty && !committed.trim().endsWith(delta);
+    if (appended) {
       committed = _joinText(committed, delta);
     }
+    AppLog.i('dictation', 'applySessionCommitted branch=$branch last="${beforeLast.replaceAll('\n', '\\n')}" session="${sessionCommitted.replaceAll('\n', '\\n')}" delta="${delta.replaceAll('\n', '\\n')}" appended=$appended committedBefore="${beforeCommitted.replaceAll('\n', '\\n')}" committedAfter="${committed.replaceAll('\n', '\\n')}"');
   }
 
   /// The user typed in the text box, also allowed while recording.
@@ -324,10 +372,15 @@ class DictationController extends ChangeNotifier {
     var base = value;
     // The live guess will arrive again from the engine, so drop it from the
     // saved text now to avoid showing it twice.
-    if (partial.isNotEmpty && base.endsWith(partial)) {
+    final hadPartial = partial.isNotEmpty && base.endsWith(partial);
+    if (hadPartial) {
       base = base.substring(0, base.length - partial.length);
     }
-    if (committed == base && partial.isEmpty) return;
+    AppLog.i('dictation', 'editText value="${value.replaceAll('\n', '\\n')}" partial="${partial.replaceAll('\n', '\\n')}" strippedPartial=$hadPartial base="${base.replaceAll('\n', '\\n')}" committedBefore="${committed.replaceAll('\n', '\\n')}"');
+    if (committed == base && partial.isEmpty) {
+      AppLog.i('dictation', 'editText: no-op (same)');
+      return;
+    }
     committed = base;
     partial = '';
     notifyListeners();

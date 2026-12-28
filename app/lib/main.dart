@@ -437,7 +437,11 @@ class _DictateViewState extends State<DictateView> {
     final shift = HardwareKeyboard.instance.isShiftPressed;
     final ctrl = HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isMetaPressed;
-    final ctx = node.context;
+    // The arrow-key action is registered by EditableText, which is a child of
+    // this Focus wrapper. Look up the focused EditableText's context so the
+    // action is actually found and invoked (otherwise the default, un-swapped
+    // handling runs and the keys feel like English).
+    final ctx = FocusManager.instance.primaryFocus?.context ?? node.context;
     if (ctx == null) return KeyEventResult.ignored;
     Intent intent;
     if (ctrl) {
@@ -572,6 +576,7 @@ class _DictateViewState extends State<DictateView> {
                         border: Border.all(color: const Color(0xFF1F2833)),
                       ),
                       child: Focus(
+                        canRequestFocus: false,
                         onKeyEvent: _handleArrowKey,
                         child: TextField(
                         controller: _text,
