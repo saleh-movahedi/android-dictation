@@ -1,7 +1,7 @@
 name: system_dictation
 description: "Offline speech-to-text dictation on tinyasr."
 publish_to: 'none'
-version: 0.4.0-beta+8
+version: 0.4.0-beta+9
 
 environment:
   sdk: ^3.10.8

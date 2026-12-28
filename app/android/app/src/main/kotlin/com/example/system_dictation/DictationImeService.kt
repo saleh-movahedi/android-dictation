@@ -5,6 +5,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
@@ -27,6 +28,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -44,10 +46,11 @@ class DictationImeService : InputMethodService() {
 
     private var statusView: TextView? = null
     private var previewView: TextView? = null
-    private var micButton: Button? = null
+    private var micButton: ImageButton? = null
     private var modeKey: Button? = null
     private var spaceKey: Button? = null
     private var clipboardPanel: LinearLayout? = null
+    private var clipHistButton: ImageButton? = null
     private var clipboardItemsContainer: LinearLayout? = null
     private var numbersContainer: LinearLayout? = null
     private var symbolsContainer1: LinearLayout? = null
@@ -214,13 +217,26 @@ class DictationImeService : InputMethodService() {
         pasteBtn.setOnClickListener { pasteClipboard() }
         suggestionBar!!.addView(pasteBtn)
         toolRow.addView(suggestionBar, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        val clipHistBtn = smallButton("≡", Color.parseColor("#151B24"), Color.parseColor("#9AA7B5"))
-        clipHistBtn.setOnClickListener { toggleClipboardPanel() }
-        toolRow.addView(clipHistBtn)
-        micButton = smallButton("●", Color.parseColor("#2DD4A7"), Color.parseColor("#06121C")).apply {
-            textSize = 16f
+        clipHistButton = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_clipboard)
+            background = rounded(Color.parseColor("#151B24"), 10)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+                marginStart = dp(4); marginEnd = dp(4)
+            }
+            visibility = View.GONE
+            setOnClickListener { toggleClipboardPanel() }
         }
-        micButton?.setOnClickListener { onMicClick() }
+        toolRow.addView(clipHistButton)
+        micButton = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_mic)
+            background = rounded(Color.parseColor("#2DD4A7"), 14)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(44)).apply {
+                marginStart = dp(4); marginEnd = dp(4)
+            }
+            setOnClickListener { onMicClick() }
+        }
         toolRow.addView(micButton)
         root.addView(toolRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -267,14 +283,11 @@ class DictationImeService : InputMethodService() {
             LinearLayout.LayoutParams.MATCH_PARENT, dp(50)
         ).apply { topMargin = dp(6); bottomMargin = dp(6) })
 
-        // Mode containers.
-        numbersContainer = buildNumbersContainer()
+        // Mode containers (two symbol pages only).
         symbolsContainer1 = buildSymbolsContainer(symbolsPage1())
         symbolsContainer2 = buildSymbolsContainer(symbolsPage2())
-        root.addView(numbersContainer)
         root.addView(symbolsContainer1)
         root.addView(symbolsContainer2)
-        symbolsContainer1!!.visibility = View.GONE
         symbolsContainer2!!.visibility = View.GONE
 
         // Bottom row: mode key + space + right column (backspace/enter) + keyboard switch.
@@ -293,16 +306,30 @@ class DictationImeService : InputMethodService() {
         }
         spaceKey?.setOnTouchListener { _, e -> handleSpaceTouch(e) }
         bottomRow.addView(spaceKey)
+        val switchIme = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_keyboard)
+            background = rounded(Color.parseColor("#151B24"), 10)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+                marginStart = dp(4); marginEnd = dp(4)
+            }
+        }
+        switchIme.setOnClickListener {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showInputMethodPicker()
+        }
+        bottomRow.addView(switchIme)
         val rightCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
         val backspace = Button(this).apply {
-            text = "⌫"
+            text = ""
             isAllCaps = false
-            textSize = 20f
-            setTextColor(Color.parseColor("#E9F0F7"))
-            background = rounded(Color.parseColor("#151B24"), 10)
+            background = rounded(Color.parseColor("#2DD4A7"), 10)
+            setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_backspace, 0, 0, 0)
+            compoundDrawableTintList = ColorStateList.valueOf(Color.parseColor("#06121C"))
+            compoundDrawablePadding = dp(0)
             minWidth = 0
             minimumWidth = 0
             setPadding(dp(6), dp(2), dp(6), dp(2))
@@ -329,11 +356,12 @@ class DictationImeService : InputMethodService() {
         keyButtons.add(backspace)
         rightCol.addView(backspace)
         val enter = Button(this).apply {
-            text = "↵"
+            text = ""
             isAllCaps = false
-            textSize = 20f
-            setTextColor(Color.parseColor("#E9F0F7"))
-            background = rounded(Color.parseColor("#151B24"), 10)
+            background = rounded(Color.parseColor("#2DD4A7"), 10)
+            setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_enter, 0, 0, 0)
+            compoundDrawableTintList = ColorStateList.valueOf(Color.parseColor("#06121C"))
+            compoundDrawablePadding = dp(0)
             minWidth = 0
             minimumWidth = 0
             setPadding(dp(6), dp(2), dp(6), dp(2))
@@ -348,12 +376,6 @@ class DictationImeService : InputMethodService() {
         keyButtons.add(enter)
         rightCol.addView(enter)
         bottomRow.addView(rightCol)
-        val switchIme = smallButton("⌨", Color.parseColor("#151B24"), Color.parseColor("#9AA7B5"))
-        switchIme.setOnClickListener {
-            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            imm.showInputMethodPicker()
-        }
-        bottomRow.addView(switchIme)
         root.addView(bottomRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(6) })
@@ -407,7 +429,7 @@ class DictationImeService : InputMethodService() {
                 gravity = Gravity.CENTER
             }
             for (k in row) {
-                val b = keyButton(k, Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
+                val b = keyButton(k, Color.parseColor("#232A33"), Color.parseColor("#E9F0F7"))
                 b.setOnClickListener {
                     dismissClipboardSuggestion()
                     if (k == "فاصله") key { it.commitText(" ", 1) } else key { commitWithAutoSpace(k) }
@@ -447,20 +469,18 @@ class DictationImeService : InputMethodService() {
     }
 
     private fun cycleMode() {
-        val next = (layoutMode + 1) % 3
+        val next = (layoutMode + 1) % 2
         switchMode(next)
     }
 
     private fun switchMode(mode: Int) {
         layoutMode = mode
-        numbersContainer?.visibility = if (mode == 0) View.VISIBLE else View.GONE
-        symbolsContainer1?.visibility = if (mode == 1) View.VISIBLE else View.GONE
-        symbolsContainer2?.visibility = if (mode == 2) View.VISIBLE else View.GONE
-        spaceKey?.visibility = if (mode == 0) View.GONE else View.VISIBLE
+        symbolsContainer1?.visibility = if (mode == 0) View.VISIBLE else View.GONE
+        symbolsContainer2?.visibility = if (mode == 1) View.VISIBLE else View.GONE
+        spaceKey?.visibility = View.VISIBLE
         modeKey?.text = when (mode) {
-            0 -> "#+="
-            1 -> "=<"
-            else -> "123"
+            0 -> "=<"
+            else -> "#+="
         }
     }
 
@@ -851,17 +871,19 @@ class DictationImeService : InputMethodService() {
 
     /// Update the preview and status. A null status keeps the old status.
     private fun refreshSuggestion() {
-        if (userHasTyped) return
-        val bar = suggestionBar ?: return
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val desc = cm.primaryClipDescription
         val hasImage = desc?.hasMimeType("image/*") == true
+        val text = if (!hasImage) cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim() else null
+        val hasData = hasImage || !text.isNullOrEmpty()
+        clipHistButton?.visibility = if (hasData) View.VISIBLE else View.GONE
+        if (userHasTyped) return
+        val bar = suggestionBar ?: return
         if (hasImage) {
-            suggestionText?.text = "تصویر در کلیپ‌بورد — برای پیست بزنید"
+            suggestionText?.text = "تصویر در کلیپ‌بورد"
             bar.visibility = View.VISIBLE
             bar.tag = "image"
         } else {
-            val text = cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
             if (!text.isNullOrEmpty()) {
                 val preview = if (text.length > 40) text.substring(0, 40) + "…" else text
                 suggestionText?.text = "کلیپ‌بورد: $preview"
@@ -904,18 +926,14 @@ class DictationImeService : InputMethodService() {
         statusView?.text = status ?: statusText()
         micButton?.apply {
             if (recording.get()) {
-                text = "⏹  توقف"
+                setImageResource(R.drawable.ic_stop)
                 background = rounded(Color.parseColor("#E11D48"), 14)
-                setTextColor(Color.WHITE)
                 isEnabled = true
             } else {
-                text = if (busy) "در حال آماده‌سازی…" else "●  شروع دیکته"
+                setImageResource(R.drawable.ic_mic)
                 background = rounded(
                     if (busy) Color.parseColor("#334155") else Color.parseColor("#2DD4A7"),
                     14
-                )
-                setTextColor(
-                    if (busy) Color.parseColor("#CBD5E1") else Color.parseColor("#06121C")
                 )
                 isEnabled = !busy
             }
