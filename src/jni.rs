@@ -42,7 +42,7 @@ fn jstring_to(env: &mut JNIEnv, s: &JString) -> Result<String, String> {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_system_dictation_DictationNative_load(
+pub extern "system" fn Java_com_example_system_1dictation_DictationNative_load(
     mut env: JNIEnv,
     _this: JObject,
     dir: JString,
@@ -68,7 +68,7 @@ pub extern "system" fn Java_com_example_system_dictation_DictationNative_load(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_system_dictation_DictationNative_freeEngine(
+pub extern "system" fn Java_com_example_system_1dictation_DictationNative_freeEngine(
     _env: JNIEnv,
     _this: JObject,
     engine: jlong,
@@ -81,7 +81,7 @@ pub extern "system" fn Java_com_example_system_dictation_DictationNative_freeEng
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_system_dictation_DictationNative_start(
+pub extern "system" fn Java_com_example_system_1dictation_DictationNative_start(
     _env: JNIEnv,
     _this: JObject,
     engine: jlong,
@@ -108,7 +108,7 @@ pub extern "system" fn Java_com_example_system_dictation_DictationNative_start(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_system_dictation_DictationNative_push(
+pub extern "system" fn Java_com_example_system_1dictation_DictationNative_push(
     mut env: JNIEnv,
     _this: JObject,
     session: jlong,
@@ -144,7 +144,7 @@ pub extern "system" fn Java_com_example_system_dictation_DictationNative_push(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_system_dictation_DictationNative_stop(
+pub extern "system" fn Java_com_example_system_1dictation_DictationNative_stop(
     mut env: JNIEnv,
     _this: JObject,
     session: jlong,
@@ -170,7 +170,7 @@ pub extern "system" fn Java_com_example_system_dictation_DictationNative_stop(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_system_dictation_DictationNative_freeSession(
+pub extern "system" fn Java_com_example_system_1dictation_DictationNative_freeSession(
     _env: JNIEnv,
     _this: JObject,
     session: jlong,
@@ -185,7 +185,7 @@ pub extern "system" fn Java_com_example_system_dictation_DictationNative_freeSes
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_example_system_dictation_DictationNative_lastError(
+pub extern "system" fn Java_com_example_system_1dictation_DictationNative_lastError(
     mut env: JNIEnv,
     _this: JObject,
 ) -> jstring {
