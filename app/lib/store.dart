@@ -121,6 +121,46 @@ class AppStore {
   }
 }
 
+class _DownloadJob {
+  final String remote;
+  final String local;
+  final String label;
+  const _DownloadJob(this.remote, this.local, this.label);
+}
+
+/// Copy old app data (Documents dir) into the stable data dir on Linux.
+/// Existing files in [to] win; only missing files and newer settings/history
+/// are copied.
+void migrateLegacyData(String from, String to) {
+  if (from == to) return;
+  try {
+    final src = Directory(from);
+    if (!src.existsSync()) return;
+    final dst = Directory(to)..createSync(recursive: true);
+    for (final name in ['settings.json', 'history.json']) {
+      final s = File('$from/$name');
+      if (!s.existsSync()) continue;
+      final d = File('$to/$name');
+      if (!d.existsSync() ||
+          s.statSync().modified.isAfter(d.statSync().modified)) {
+        s.copySync(d.path);
+      }
+    }
+    final srcModels = Directory('$from/models');
+    if (srcModels.existsSync()) {
+      final dstModels = Directory('${dst.path}/models')
+        ..createSync(recursive: true);
+      for (final e in srcModels.listSync()) {
+        if (e is! File) continue;
+        final d = File('${dstModels.path}/${e.uri.pathSegments.last}');
+        if (!d.existsSync()) e.copySync(d.path);
+      }
+    }
+  } catch (_) {
+    // Migration is best effort; the app still works with a fresh dir.
+  }
+}
+
 /// Downloads model files into the models directory.
 class ModelRepo {
   final String dir;
@@ -135,20 +175,42 @@ class ModelRepo {
       packs.where(packInstalled).toList(growable: false);
 
   /// Download the shared files (once) and one language pack.
+  ///
+  /// [onStatus] gets the current file label, its progress, and the file
+  /// number and count, so the UI can show "file 2 of 4".
   Future<void> downloadPack(
-      Pack pack, void Function(String status, double? progress) onStatus) async {
+      Pack pack,
+      void Function(
+              String status, double? progress, int file, int total)
+          onStatus) async {
     Directory(dir).createSync(recursive: true);
+    final jobs = <_DownloadJob>[];
+    const sharedLabels = {
+      'silero_vad.onnx': 'مدل تشخیص سکوت',
+      'tinypar.tpar': 'مدل پاراگراف‌بندی',
+      'tinylid.bin': 'مدل تشخیص زبان',
+    };
     for (final name in sharedOnly) {
       if (File('$dir/$name').existsSync()) continue;
-      onStatus('دانلود $name', null);
-      await _download('$name.gz', name, (p) => onStatus('دانلود $name', p));
+      jobs.add(_DownloadJob(
+          '$name.gz', name, sharedLabels[name] ?? name));
     }
     if (!packInstalled(pack)) {
-      onStatus('دانلود بستهٔ ${pack.label}', null);
-      await _download('${pack.id}.tzf.gz', '${pack.id}.tzf',
-          (p) => onStatus('دانلود بستهٔ ${pack.label}', p));
+      jobs.add(_DownloadJob('${pack.id}.tzf.gz', '${pack.id}.tzf',
+          'مدل زبان ${pack.label}'));
     }
-    onStatus('آماده است', 1);
+    final total = jobs.length;
+    if (total == 0) {
+      onStatus('آماده است', 1, 1, 1);
+      return;
+    }
+    for (var i = 0; i < total; i++) {
+      final job = jobs[i];
+      onStatus(job.label, 0, i + 1, total);
+      await _download(job.remote, job.local,
+          (p) => onStatus(job.label, p, i + 1, total));
+    }
+    onStatus('آماده است', 1, total, total);
   }
 
   Future<void> _download(String remoteName, String localName,

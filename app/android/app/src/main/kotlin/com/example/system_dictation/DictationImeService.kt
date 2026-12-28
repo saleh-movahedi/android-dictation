@@ -52,6 +52,10 @@ class DictationImeService : InputMethodService() {
     private var fieldPrefix = ""
     @Volatile
     private var busy = false
+    @Volatile
+    private var committing = false
+    private var lastComposingLen = 0
+    private var lastComposingText: String? = null
 
     private val tag = "Dictation"
 
@@ -269,6 +273,8 @@ class DictationImeService : InputMethodService() {
         sessionCommitted = ""
         sessionPartial = ""
         fieldPrefix = computeFieldPrefix()
+        lastComposingLen = 0
+        lastComposingText = null
         updateUi("در حال آماده‌سازی مدل…", "")
         Log.i(tag, "I/ime: start lang=$lang dir=${modelsDir().absolutePath}")
 
@@ -419,7 +425,18 @@ class DictationImeService : InputMethodService() {
         updateUi(null, text)
         val ic = currentInputConnection ?: return
         val composing = fieldPrefix + text
+        // If our previous composing text is still in the field (or was committed
+        // by the host), remove it first so we never write the text twice.
+        val prev = lastComposingText
+        if (lastComposingLen > 0 && prev != null) {
+            val before = ic.getTextBeforeCursor(lastComposingLen + 2, 0)?.toString() ?: ""
+            if (before.endsWith(prev)) {
+                ic.deleteSurroundingText(lastComposingLen, 0)
+            }
+        }
         ic.setComposingText(composing, 1)
+        lastComposingText = composing
+        lastComposingLen = composing.length
     }
 
     private fun finishDictation(finalText: String) {
@@ -427,17 +444,35 @@ class DictationImeService : InputMethodService() {
         if (finalText.isEmpty()) {
             clearComposing()
         } else if (ic != null) {
-            ic.commitText(fieldPrefix + finalText, 1)
-            ic.finishComposingText()
+            committing = true
+            try {
+                ic.finishComposingText()
+                val before = ic.getTextBeforeCursor(4096, 0)?.toString() ?: ""
+                if (!before.trimEnd().endsWith(finalText.trim())) {
+                    ic.commitText(fieldPrefix + finalText, 1)
+                }
+                ic.finishComposingText()
+            } finally {
+                committing = false
+            }
         }
         fieldPrefix = ""
+        lastComposingLen = 0
+        lastComposingText = null
         updateUi("متن نوشته شد", "")
     }
 
     private fun clearComposing() {
         val ic = currentInputConnection ?: return
-        ic.setComposingText("", 1)
-        ic.finishComposingText()
+        committing = true
+        try {
+            ic.setComposingText("", 1)
+            ic.finishComposingText()
+        } finally {
+            committing = false
+        }
+        lastComposingLen = 0
+        lastComposingText = null
     }
 
     /// Update the preview and status. A null status keeps the old status.
@@ -499,6 +534,19 @@ class DictationImeService : InputMethodService() {
             stopDictation(commit = true)
         }
         super.onFinishInputView(finishingInput)
+    }
+
+    override fun onFinishComposingText() {
+        if (!committing && !recording.get()) {
+            // The host app finished/cleared composing (e.g. user pressed send).
+            sessionCommitted = ""
+            sessionPartial = ""
+            fieldPrefix = ""
+            lastComposingLen = 0
+            lastComposingText = null
+            main.post { updateUi("آماده است", "") }
+        }
+        super.onFinishComposingText()
     }
 
     override fun onDestroy() {

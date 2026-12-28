@@ -8,9 +8,9 @@ Future<void> main(List<String> args) async {
   final dir = args.isEmpty ? '/tmp/dictation-models-test' : args.first;
   final repo = ModelRepo(dir);
   final pack = packs.firstWhere((p) => p.id == 'fa');
-  await repo.downloadPack(pack, (status, progress) {
+  await repo.downloadPack(pack, (status, progress, file, total) {
     final pct = progress == null ? '' : ' ${(progress * 100).toStringAsFixed(0)}%';
-    stdout.writeln('$status$pct');
+    stdout.writeln('[$file/$total] $status$pct');
   });
   final files = Directory(dir)
       .listSync()

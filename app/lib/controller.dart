@@ -295,12 +295,20 @@ class DictationController extends ChangeNotifier {
     String delta;
     if (sessionCommitted.startsWith(_lastSessionCommitted)) {
       delta = sessionCommitted.substring(_lastSessionCommitted.length);
+    } else if (_lastSessionCommitted.startsWith(sessionCommitted)) {
+      // Engine committed shrank (a Replace event); nothing new to add.
+      delta = '';
+    } else if (committed.contains(sessionCommitted)) {
+      // Already present in the box (e.g. user kept it); do not duplicate.
+      delta = '';
     } else {
       delta = sessionCommitted;
     }
     _lastSessionCommitted = sessionCommitted;
     delta = delta.trim();
-    if (delta.isNotEmpty) committed = _joinText(committed, delta);
+    if (delta.isNotEmpty && !committed.trim().endsWith(delta)) {
+      committed = _joinText(committed, delta);
+    }
   }
 
   /// The user typed in the text box, also allowed while recording.

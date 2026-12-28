@@ -18,7 +18,13 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     final docs = await getApplicationDocumentsDirectory();
-    setDataDirOverride(docs.path);
+    if (Platform.isLinux) {
+      // Keep one stable data dir across package updates: ~/.local/share.
+      // Older builds stored data under ~/Documents; copy it once.
+      migrateLegacyData(docs.path, dataDirPath());
+    } else {
+      setDataDirOverride(docs.path);
+    }
   } catch (_) {}
   AppLog.init(dataDirPath());
   AppLog.i('app', 'start on ${Platform.operatingSystem} ${Platform.operatingSystemVersion}');
@@ -113,6 +119,18 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   int _index = 0;
   bool _collapsed = false;
+  bool _manualCollapse = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Keep the rail narrow on common laptop windows; the user can expand it.
+    if (!_manualCollapse) {
+      _collapsed = MediaQuery.sizeOf(context).width < 1000;
+    }
+  }
+
+  bool get _isCollapsed => _collapsed;
   static const _titles = ['دیکته', 'زبان‌ها', 'تاریخچه', 'تنظیمات'];
   static const _destinations = [
     NavigationRailDestination(
@@ -217,7 +235,7 @@ class _HomePageState extends State<HomePage> {
                 AnimatedContainer(
                   duration: const Duration(milliseconds: 180),
                   curve: Curves.easeOut,
-                  width: _collapsed ? 84 : 220,
+                  width: _isCollapsed ? 76 : 184,
                   decoration: const BoxDecoration(
                     color: Color(0xFF0F141B),
                     border: Border(
@@ -229,28 +247,30 @@ class _HomePageState extends State<HomePage> {
                       Padding(
                         padding: const EdgeInsets.fromLTRB(8, 14, 8, 4),
                         child: Row(
-                          mainAxisAlignment: _collapsed
+                          mainAxisAlignment: _isCollapsed
                               ? MainAxisAlignment.center
                               : MainAxisAlignment.start,
                           children: [
-                            if (!_collapsed) ...[
-                              const _BrandMark(),
+                            if (!_isCollapsed) ...[
+                              const _BrandMark(size: 34),
                               const SizedBox(width: 8),
                               const Expanded(
                                 child: Text('دیکته',
                                     style: TextStyle(
-                                        fontSize: 16,
+                                        fontSize: 15,
                                         fontWeight: FontWeight.w700)),
                               ),
                             ],
                             IconButton(
-                              tooltip: _collapsed
+                              tooltip: _isCollapsed
                                   ? 'نمایش منو'
                                   : 'پنهان کردن منو',
-                              icon: Icon(_collapsed ? Icons.menu : Icons.menu_open,
+                              icon: Icon(_isCollapsed ? Icons.menu : Icons.menu_open,
                                   size: 20),
-                              onPressed: () =>
-                                  setState(() => _collapsed = !_collapsed),
+                              onPressed: () => setState(() {
+                                _manualCollapse = true;
+                                _collapsed = !_isCollapsed;
+                              }),
                             ),
                           ],
                         ),
@@ -258,12 +278,13 @@ class _HomePageState extends State<HomePage> {
                       Expanded(
                         child: NavigationRail(
                           backgroundColor: Colors.transparent,
-                          extended: !_collapsed,
-                          minWidth: 72,
-                          minExtendedWidth: 220,
+                          extended: !_isCollapsed,
+                          minWidth: 64,
+                          minExtendedWidth: 184,
                           selectedIndex: _index,
                           onDestinationSelected: (i) => setState(() => _index = i),
-                          labelType: _collapsed ? NavigationRailLabelType.all : null,
+                          labelType:
+                              _isCollapsed ? NavigationRailLabelType.all : null,
                           destinations: _destinations,
                         ),
                       ),
@@ -342,11 +363,12 @@ class _DictateViewState extends State<DictateView> {
     if (force || desired != _applied) {
       final old = _text.value;
       final oldText = old.text;
-      var offset = old.selection.isValid ? old.selection.extentOffset : desired.length;
+      final oldSel = old.selection;
+      TextSelection newSel;
       if (force || oldText.isEmpty) {
-        offset = desired.length;
+        newSel = TextSelection.collapsed(offset: desired.length);
       } else {
-        // Keep the cursor in place when recognition only changes the end.
+        // Keep the cursor/selection in place when recognition only changes the end.
         var common = 0;
         final minLen =
             oldText.length < desired.length ? oldText.length : desired.length;
@@ -354,13 +376,26 @@ class _DictateViewState extends State<DictateView> {
             oldText.codeUnitAt(common) == desired.codeUnitAt(common)) {
           common++;
         }
-        if (offset >= common) offset += desired.length - oldText.length;
+        int adjust(int o) {
+          if (o < 0) return o;
+          if (o > oldText.length) o = oldText.length;
+          if (o >= common) o += desired.length - oldText.length;
+          if (o < 0) o = 0;
+          if (o > desired.length) o = desired.length;
+          return o;
+        }
+        if (oldSel.isValid) {
+          newSel = TextSelection(
+            baseOffset: adjust(oldSel.baseOffset),
+            extentOffset: adjust(oldSel.extentOffset),
+          );
+        } else {
+          newSel = TextSelection.collapsed(offset: desired.length);
+        }
       }
-      if (offset < 0) offset = 0;
-      if (offset > desired.length) offset = desired.length;
       _text.value = TextEditingValue(
         text: desired,
-        selection: TextSelection.collapsed(offset: offset),
+        selection: newSel,
       );
       _applied = desired;
     }
@@ -377,7 +412,11 @@ class _DictateViewState extends State<DictateView> {
 
   void _onEdited(String value) {
     _applied = value;
-    c.editText(value);
+    if (value.isEmpty) {
+      c.clearText();
+    } else {
+      c.editText(value);
+    }
   }
 
   @override
@@ -666,6 +705,8 @@ class ModelsView extends StatefulWidget {
 class _ModelsViewState extends State<ModelsView> {
   final Map<String, double?> _progress = {};
   final Map<String, String> _status = {};
+  final Map<String, int> _file = {};
+  final Map<String, int> _total = {};
   String? _busy;
 
   Future<void> _download(Pack pack) async {
@@ -673,18 +714,24 @@ class _ModelsViewState extends State<ModelsView> {
       _busy = pack.id;
       _progress[pack.id] = null;
       _status[pack.id] = 'شروع دانلود…';
+      _file[pack.id] = 0;
+      _total[pack.id] = 0;
     });
     try {
-      await widget.controller.repo.downloadPack(pack, (status, p) {
+      await widget.controller.repo.downloadPack(pack, (status, p, file, total) {
         if (!mounted) return;
         setState(() {
           _status[pack.id] = status;
           _progress[pack.id] = p;
+          _file[pack.id] = file;
+          _total[pack.id] = total;
         });
       });
       if (!mounted) return;
       setState(() {
         _progress.remove(pack.id);
+        _file.remove(pack.id);
+        _total.remove(pack.id);
         _status[pack.id] = 'نصب شد';
       });
       widget.controller.refresh();
@@ -697,6 +744,8 @@ class _ModelsViewState extends State<ModelsView> {
       if (!mounted) return;
       setState(() {
         _progress.remove(pack.id);
+        _file.remove(pack.id);
+        _total.remove(pack.id);
         _status[pack.id] = 'خطا: ${e.toString().replaceFirst('Exception: ', '')}';
       });
     } finally {
@@ -735,6 +784,8 @@ class _ModelsViewState extends State<ModelsView> {
             active: controller.installedPackFor(controller.lang)?.id == pack.id,
             busy: _busy == pack.id,
             progress: _progress[pack.id],
+            file: _file[pack.id],
+            total: _total[pack.id],
             status: _status[pack.id],
             onDownload: _busy == null ? () => _download(pack) : null,
             onPickLanguage: controller.repo.packInstalled(pack)
@@ -775,6 +826,8 @@ class _PackTile extends StatelessWidget {
   final bool active;
   final bool busy;
   final double? progress;
+  final int? file;
+  final int? total;
   final String? status;
   final VoidCallback? onDownload;
   final VoidCallback? onPickLanguage;
@@ -785,6 +838,8 @@ class _PackTile extends StatelessWidget {
     required this.active,
     required this.busy,
     required this.progress,
+    required this.file,
+    required this.total,
     required this.status,
     required this.onDownload,
     required this.onPickLanguage,
@@ -837,19 +892,39 @@ class _PackTile extends StatelessWidget {
                   ),
                   if (status != null) ...[
                     const SizedBox(height: 8),
-                    Text(status!,
-                        style: TextStyle(
-                            fontSize: 12,
-                            color: status!.startsWith('خطا')
-                                ? const Color(0xFFFF8A8A)
-                                : const Color(0xFF8C99A8))),
+                    Row(
+                      children: [
+                        if (busy && total != null && total! > 1) ...[
+                          _Chip(
+                            icon: Icons.layers_outlined,
+                            text: 'فایل ${file ?? 0} از $total',
+                            color: const Color(0xFF2DD4A7),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        Expanded(
+                          child: Text(
+                            status!.startsWith('خطا') || !busy
+                                ? status!
+                                : 'دریافت $status',
+                            style: TextStyle(
+                                fontSize: 12,
+                                color: status!.startsWith('خطا')
+                                    ? const Color(0xFFFF8A8A)
+                                    : const Color(0xFF8C99A8)),
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
                   if (progress != null) ...[
                     const SizedBox(height: 8),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(6),
                       child: LinearProgressIndicator(
-                        value: progress,
+                        value: total != null && total! > 1
+                            ? ((file ?? 1) - 1 + progress!) / total!
+                            : progress,
                         minHeight: 6,
                         backgroundColor: const Color(0xFF0E131A),
                       ),
