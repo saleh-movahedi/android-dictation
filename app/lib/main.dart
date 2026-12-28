@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:window_manager/window_manager.dart';
 
 import 'api.dart';
 import 'controller.dart';
@@ -45,6 +46,26 @@ Future<void> main() async {
     libPath: findLibrary(),
     modelsDir: modelsDirPath(),
   );
+  if (!Platform.isAndroid && !Platform.isIOS) {
+    await windowManager.ensureInitialized();
+    final s = store.settings;
+    final hasSize = s.windowWidth != null && s.windowHeight != null;
+    final hasPos = s.windowX != null && s.windowY != null;
+    final options = WindowOptions(
+      size: hasSize ? Size(s.windowWidth!, s.windowHeight!) : const Size(1100, 720),
+      center: !hasPos,
+      skipTaskbar: false,
+    );
+    await windowManager.waitUntilReadyToShow(options, () async {
+      await windowManager.setPreventClose(true);
+      await windowManager.show();
+      await windowManager.focus();
+      if (hasPos) {
+        await windowManager.setPosition(Offset(s.windowX!, s.windowY!));
+      }
+    });
+    _WindowGeometrySaver(store);
+  }
   if (!Platform.isAndroid) await startSocketServer(controller);
   runApp(DictationApp(controller: controller));
 }
@@ -68,6 +89,47 @@ Future<void> startSocketServer(DictationController controller) async {
     });
   } catch (_) {
     // The app still works without the global shortcut.
+  }
+}
+
+class _WindowGeometrySaver extends WindowListener {
+  final AppStore store;
+  Timer? _debounce;
+
+  _WindowGeometrySaver(this.store) {
+    windowManager.addListener(this);
+  }
+
+  void _scheduleSave() {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 600), _save);
+  }
+
+  Future<void> _save() async {
+    try {
+      final size = await windowManager.getSize();
+      final pos = await windowManager.getPosition();
+      store.settings.windowWidth = size.width;
+      store.settings.windowHeight = size.height;
+      store.settings.windowX = pos.dx;
+      store.settings.windowY = pos.dy;
+      store.saveSettings();
+      AppLog.i('window', 'saved ${size.width}x${size.height} @ ${pos.dx},${pos.dy}');
+    } catch (e, st) {
+      AppLog.w('window', 'save failed: $e', e, st);
+    }
+  }
+
+  @override
+  void onWindowMoved() => _scheduleSave();
+
+  @override
+  void onWindowResized() => _scheduleSave();
+
+  @override
+  void onWindowClose() {
+    _debounce?.cancel();
+    unawaited(_save().then((_) => windowManager.destroy()));
   }
 }
 

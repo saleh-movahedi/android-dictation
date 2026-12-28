@@ -44,14 +44,36 @@ String findCliPath() {
 class Settings {
   String lang;
   bool autoCopy;
+  double? windowWidth;
+  double? windowHeight;
+  double? windowX;
+  double? windowY;
 
-  Settings({this.lang = 'fa', this.autoCopy = true});
+  Settings({
+    this.lang = 'fa',
+    this.autoCopy = true,
+    this.windowWidth,
+    this.windowHeight,
+    this.windowX,
+    this.windowY,
+  });
 
-  Map<String, Object?> toJson() => {'lang': lang, 'autoCopy': autoCopy};
+  Map<String, Object?> toJson() => {
+        'lang': lang,
+        'autoCopy': autoCopy,
+        'windowWidth': windowWidth,
+        'windowHeight': windowHeight,
+        'windowX': windowX,
+        'windowY': windowY,
+      };
 
   factory Settings.fromJson(Map<String, Object?> j) => Settings(
         lang: j['lang'] as String? ?? 'fa',
         autoCopy: j['autoCopy'] as bool? ?? true,
+        windowWidth: (j['windowWidth'] as num?)?.toDouble(),
+        windowHeight: (j['windowHeight'] as num?)?.toDouble(),
+        windowX: (j['windowX'] as num?)?.toDouble(),
+        windowY: (j['windowY'] as num?)?.toDouble(),
       );
 }
 
