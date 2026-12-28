@@ -543,16 +543,14 @@ class DictationImeService : InputMethodService() {
         newSelEnd: Int,
         candidatesStart: Int,
         candidatesEnd: Int,
-        composingStart: Int,
-        composingEnd: Int,
     ) {
         super.onUpdateSelection(
             oldSelStart, oldSelEnd, newSelStart, newSelEnd,
-            candidatesStart, candidatesEnd, composingStart, composingEnd
+            candidatesStart, candidatesEnd
         )
         if (!committing && !recording.get() && lastComposingText != null) {
             // Host cleared the field (e.g. user pressed send): reset keyboard state.
-            if (composingStart == composingEnd && newSelStart == 0 && newSelEnd == 0) {
+            if (newSelStart == 0 && newSelEnd == 0) {
                 sessionCommitted = ""
                 sessionPartial = ""
                 fieldPrefix = ""
