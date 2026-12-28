@@ -460,6 +460,16 @@ class DictationImeService : InputMethodService() {
         val p = clipboardPanel ?: return
         p.visibility = if (p.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         if (p.visibility == View.VISIBLE) rebuildClipboardPanel()
+        updateKeypadVisibility()
+    }
+
+    /// Hide the symbol/number keypad while the clipboard panel is open,
+    /// so the third-party app stays visible.
+    private fun updateKeypadVisibility() {
+        val hide = clipboardPanel?.visibility == View.VISIBLE
+        symbolsContainer1?.visibility = if (!hide && layoutMode == 0) View.VISIBLE else View.GONE
+        numbersContainer?.visibility = if (!hide && layoutMode == 1) View.VISIBLE else View.GONE
+        symbolsContainer2?.visibility = if (!hide && layoutMode == 2) View.VISIBLE else View.GONE
     }
 
     private fun rebuildClipboardPanel() {
@@ -513,6 +523,7 @@ class DictationImeService : InputMethodService() {
             setOnClickListener {
                 insertClipItem(item)
                 clipboardPanel?.visibility = View.GONE
+                updateKeypadVisibility()
             }
         }
         if (item.isImage) {
@@ -566,9 +577,7 @@ class DictationImeService : InputMethodService() {
 
     private fun switchMode(mode: Int) {
         layoutMode = mode
-        symbolsContainer1?.visibility = if (mode == 0) View.VISIBLE else View.GONE
-        numbersContainer?.visibility = if (mode == 1) View.VISIBLE else View.GONE
-        symbolsContainer2?.visibility = if (mode == 2) View.VISIBLE else View.GONE
+        updateKeypadVisibility()
         spaceKey?.visibility = View.VISIBLE
         modeKey?.text = when (mode) {
             0 -> "123"
@@ -963,7 +972,10 @@ class DictationImeService : InputMethodService() {
         val text = if (!hasImage) cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim() else null
         val hasData = hasImage || !text.isNullOrEmpty()
         clipHistButton?.visibility = if (hasData) View.VISIBLE else View.GONE
-        if (!hasData) clipboardPanel?.visibility = View.GONE
+        if (!hasData) {
+            clipboardPanel?.visibility = View.GONE
+            updateKeypadVisibility()
+        }
     }
 
     private fun updateUi(status: String?, preview: String?) {
