@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import 'api.dart';
 import 'controller.dart';
+import 'version.dart';
 import 'log.dart';
 import 'packs.dart';
 import 'store.dart';
@@ -27,7 +28,7 @@ Future<void> main() async {
     }
   } catch (_) {}
   AppLog.init(dataDirPath());
-  AppLog.i('app', 'start on ${Platform.operatingSystem} ${Platform.operatingSystemVersion}');
+  AppLog.i('app', 'start v$appVersion+$appBuild on ${Platform.operatingSystem} ${Platform.operatingSystemVersion}');
   FlutterError.onError = (details) {
     AppLog.e('flutter', details.exceptionAsString(), details.stack);
     FlutterError.presentError(details);
@@ -1325,6 +1326,7 @@ class SettingsView extends StatelessWidget {
                 _kv('پوشهٔ مدل‌ها', modelsDirPath()),
                 _kv('پوشهٔ داده', dataDirPath()),
                 _kv('کتابخانه', findLibrary()),
+                _kv('نسخه', '$appVersion (build $appBuild)'),
                 const SizedBox(height: 6),
                 const Text(
                   'همه‌چیز روی همین دستگاه اجرا می‌شود. هیچ صدایی به اینترنت فرستاده نمی‌شود.',
