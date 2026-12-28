@@ -14,6 +14,7 @@ import android.inputmethodservice.InputMethodService
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.text.SpannableStringBuilder
@@ -28,7 +29,9 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -56,8 +59,14 @@ class DictationImeService : InputMethodService() {
     private var symbolsContainer1: LinearLayout? = null
     private var symbolsContainer2: LinearLayout? = null
     private val keyButtons = mutableListOf<Button>()
-    private val clipHistory = mutableListOf<String>()
+    private val clipHistory = mutableListOf<ClipItem>()
     private var layoutMode = 0
+
+    private data class ClipItem(
+        val text: String? = null,
+        val uri: String? = null,
+        val isImage: Boolean = false
+    )
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
 
     private var enginePtr = 0L
@@ -77,9 +86,6 @@ class DictationImeService : InputMethodService() {
     private var lastComposingLen = 0
     private var lastComposingText: String? = null
     private var backspaceRepeat: Runnable? = null
-    private var suggestionBar: LinearLayout? = null
-    private var suggestionText: TextView? = null
-    private var userHasTyped = false
 
     private val tag = "Dictation"
 
@@ -107,13 +113,11 @@ class DictationImeService : InputMethodService() {
         try {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             val l = ClipboardManager.OnPrimaryClipChangedListener {
-                val text = cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
-                if (!text.isNullOrEmpty()) {
-                    clipHistory.remove(text)
-                    clipHistory.add(0, text)
-                    if (clipHistory.size > 12) clipHistory.removeAt(clipHistory.lastIndex)
+                addCurrentClip(cm)
+                main.post {
+                    refreshSuggestion()
+                    if (clipboardPanel?.visibility == View.VISIBLE) rebuildClipboardPanel()
                 }
-                main.post { refreshSuggestion() }
             }
             cm.addPrimaryClipChangedListener(l)
             clipListener = l
@@ -124,11 +128,28 @@ class DictationImeService : InputMethodService() {
     private fun seedClipHistory() {
         try {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val text = cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
-            if (!text.isNullOrEmpty() && !clipHistory.contains(text)) {
-                clipHistory.add(0, text)
-                if (clipHistory.size > 12) clipHistory.removeAt(clipHistory.lastIndex)
+            addCurrentClip(cm)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun addCurrentClip(cm: ClipboardManager) {
+        try {
+            val clip = cm.primaryClip ?: return
+            val desc = cm.primaryClipDescription
+            val item = if (desc?.hasMimeType("image/*") == true) {
+                val uri = clip.getItemAt(0).uri?.toString()
+                if (uri.isNullOrEmpty()) null else ClipItem(uri = uri, isImage = true)
+            } else {
+                val text = clip.getItemAt(0).text?.toString()?.trim()
+                if (text.isNullOrEmpty()) null else ClipItem(text = text)
+            } ?: return
+            clipHistory.removeAll {
+                if (item.isImage) it.isImage && it.uri == item.uri
+                else !it.isImage && it.text == item.text
             }
+            clipHistory.add(0, item)
+            if (clipHistory.size > 12) clipHistory.removeAt(clipHistory.lastIndex)
         } catch (_: Throwable) {
         }
     }
@@ -177,7 +198,6 @@ class DictationImeService : InputMethodService() {
     override fun onCreateInputView(): View {
         keyButtons.clear()
         seedClipHistory()
-        userHasTyped = false
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
@@ -200,23 +220,21 @@ class DictationImeService : InputMethodService() {
         top.addView(close)
         root.addView(top)
 
-        // Tool row: suggestion chip + clipboard history + mic.
+        // Tool row: mic (right) + clipboard history button.
         val toolRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
         }
-        suggestionBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = rounded(Color.parseColor("#151B24"), 10)
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+        micButton = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_mic)
+            background = rounded(Color.parseColor("#2DD4A7"), 14)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(dp(96), dp(44)).apply {
+                marginStart = dp(4); marginEnd = dp(4)
+            }
+            setOnClickListener { onMicClick() }
         }
-        suggestionText = label("", 11, Color.parseColor("#9AA7B5"))
-        suggestionBar!!.addView(suggestionText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        val pasteBtn = smallButton("پیست", Color.parseColor("#2DD4A7"), Color.parseColor("#06121C"))
-        pasteBtn.setOnClickListener { pasteClipboard() }
-        suggestionBar!!.addView(pasteBtn)
-        toolRow.addView(suggestionBar, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        toolRow.addView(micButton)
         clipHistButton = ImageButton(this).apply {
             setImageResource(R.drawable.ic_clipboard)
             background = rounded(Color.parseColor("#151B24"), 10)
@@ -228,16 +246,6 @@ class DictationImeService : InputMethodService() {
             setOnClickListener { toggleClipboardPanel() }
         }
         toolRow.addView(clipHistButton)
-        micButton = ImageButton(this).apply {
-            setImageResource(R.drawable.ic_mic)
-            background = rounded(Color.parseColor("#2DD4A7"), 14)
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            layoutParams = LinearLayout.LayoutParams(dp(48), dp(44)).apply {
-                marginStart = dp(4); marginEnd = dp(4)
-            }
-            setOnClickListener { onMicClick() }
-        }
-        toolRow.addView(micButton)
         root.addView(toolRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(6) })
@@ -259,11 +267,16 @@ class DictationImeService : InputMethodService() {
         clearClip.setOnClickListener { clipHistory.clear(); rebuildClipboardPanel() }
         clipHeader.addView(clearClip)
         clipboardPanel!!.addView(clipHeader)
-        val scroll = ScrollView(this).apply { }
-        clipboardItemsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(clipboardItemsContainer)
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        clipboardItemsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+        }
+        scroll.addView(clipboardItemsContainer, FrameLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
         clipboardPanel!!.addView(scroll, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(120)
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(150)
         ))
         root.addView(clipboardPanel, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -283,12 +296,15 @@ class DictationImeService : InputMethodService() {
             LinearLayout.LayoutParams.MATCH_PARENT, dp(50)
         ).apply { topMargin = dp(6); bottomMargin = dp(6) })
 
-        // Mode containers (two symbol pages only).
+        // Mode containers: symbols pages + numeric (T9-style) pad.
         symbolsContainer1 = buildSymbolsContainer(symbolsPage1())
         symbolsContainer2 = buildSymbolsContainer(symbolsPage2())
+        numbersContainer = buildNumbersContainer()
         root.addView(symbolsContainer1)
         root.addView(symbolsContainer2)
+        root.addView(numbersContainer)
         symbolsContainer2!!.visibility = View.GONE
+        numbersContainer!!.visibility = View.GONE
 
         // Bottom row: mode key + space + right column (backspace/enter) + keyboard switch.
         val bottomRow = LinearLayout(this).apply {
@@ -340,7 +356,6 @@ class DictationImeService : InputMethodService() {
         backspace.setOnTouchListener { v, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    dismissClipboardSuggestion()
                     key { deleteBackspace(it) }
                     startBackspaceRepeat()
                     true
@@ -370,7 +385,6 @@ class DictationImeService : InputMethodService() {
             }
         }
         enter.setOnClickListener {
-            dismissClipboardSuggestion()
             key { it.commitText("\n", 1) }
         }
         keyButtons.add(enter)
@@ -394,11 +408,12 @@ class DictationImeService : InputMethodService() {
     }
 
     private fun buildNumbersContainer(): LinearLayout {
+        // T9-style 3x4 numeric keypad.
         val rows = listOf(
-            listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"),
-            listOf("@", "#", "$", "%", "&", "-", "+", "(", ")", "/"),
-            listOf("*", "\"", "'", ";", ":", "!", "?", "="),
-            listOf("فاصله")
+            listOf("1", "2", "3"),
+            listOf("4", "5", "6"),
+            listOf("7", "8", "9"),
+            listOf(".", "0", "-")
         )
         return buildKeyGrid(rows)
     }
@@ -431,7 +446,6 @@ class DictationImeService : InputMethodService() {
             for (k in row) {
                 val b = keyButton(k, Color.parseColor("#232A33"), Color.parseColor("#E9F0F7"))
                 b.setOnClickListener {
-                    dismissClipboardSuggestion()
                     if (k == "فاصله") key { it.commitText(" ", 1) } else key { commitWithAutoSpace(k) }
                 }
                 keyButtons.add(b)
@@ -455,32 +469,111 @@ class DictationImeService : InputMethodService() {
             c.addView(label("خالی", 12, Color.parseColor("#5B6775")))
             return
         }
-        for (t in clipHistory) {
-            val b = smallButton(if (t.length > 32) t.take(32) + "…" else t,
-                Color.parseColor("#1F2630"), Color.parseColor("#E9F0F7"))
-            b.setOnClickListener {
-                key { it.commitText(t, 1) }
-                clipboardPanel?.visibility = View.GONE
-                dismissClipboardSuggestion()
+        // Staggered two-column layout: each tile keeps its own height.
+        val colA = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val colB = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var hA = 0
+        var hB = 0
+        for (item in clipHistory) {
+            val tile = buildClipTile(item)
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(5); bottomMargin = dp(5) }
+            if (hA <= hB) {
+                colA.addView(tile, lp)
+                hA += estimateTileHeight(item)
+            } else {
+                colB.addView(tile, lp)
+                hB += estimateTileHeight(item)
             }
-            keyButtons.add(b)
-            c.addView(b)
+        }
+        c.addView(colA, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = dp(5)
+        })
+        c.addView(colB, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = dp(5)
+        })
+    }
+
+    private fun estimateTileHeight(item: ClipItem): Int {
+        if (item.isImage) return dp(104)
+        val len = item.text?.length ?: 0
+        val charsPerLine = 22
+        val lines = ((len + charsPerLine - 1) / charsPerLine).coerceAtLeast(1)
+        return lines * dp(20) + dp(26)
+    }
+
+    private fun buildClipTile(item: ClipItem): View {
+        val tile = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.parseColor("#1F2630"), 10)
+            setPadding(dp(8), dp(7), dp(8), dp(7))
+            isClickable = true
+            setOnClickListener {
+                insertClipItem(item)
+                clipboardPanel?.visibility = View.GONE
+            }
+        }
+        if (item.isImage) {
+            val iv = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(88)
+                )
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setBackgroundColor(Color.parseColor("#151B24"))
+                contentDescription = "تصویر کلیپ‌بورد"
+            }
+            try {
+                val uri = Uri.parse(item.uri)
+                iv.setImageURI(uri)
+            } catch (_: Throwable) {
+            }
+            tile.addView(iv)
+        } else {
+            val tv = label(item.text ?: "", 12, Color.parseColor("#E9F0F7"))
+            tv.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            tile.addView(tv)
+        }
+        return tile
+    }
+
+    private fun insertClipItem(item: ClipItem) {
+        if (item.isImage) {
+            val uriStr = item.uri ?: return
+            key { ic ->
+                try {
+                    val uri = Uri.parse(uriStr)
+                    val info = InputContentInfo(uri, ClipDescription("image", arrayOf("image/*")), null)
+                    ic.commitContent(info, 0, null)
+                } catch (e: Throwable) {
+                    Log.e(tag, "E/ime: commitContent failed: $e")
+                }
+            }
+        } else {
+            val t = item.text
+            if (!t.isNullOrEmpty()) key { it.commitText(t, 1) }
         }
     }
 
     private fun cycleMode() {
-        val next = (layoutMode + 1) % 2
+        val next = (layoutMode + 1) % 3
         switchMode(next)
     }
 
     private fun switchMode(mode: Int) {
         layoutMode = mode
         symbolsContainer1?.visibility = if (mode == 0) View.VISIBLE else View.GONE
-        symbolsContainer2?.visibility = if (mode == 1) View.VISIBLE else View.GONE
+        numbersContainer?.visibility = if (mode == 1) View.VISIBLE else View.GONE
+        symbolsContainer2?.visibility = if (mode == 2) View.VISIBLE else View.GONE
         spaceKey?.visibility = View.VISIBLE
         modeKey?.text = when (mode) {
-            0 -> "=<"
-            else -> "#+="
+            0 -> "123"
+            1 -> "#+="
+            else -> "=<"
         }
     }
 
@@ -520,7 +613,6 @@ class DictationImeService : InputMethodService() {
                     val steps = (Math.abs(delta) / dp(30)).toInt().coerceAtLeast(1).coerceAtMost(12)
                     moveCursor(if (delta < 0) -steps else steps)
                 } else {
-                    dismissClipboardSuggestion()
                     key { it.commitText(" ", 1) }
                 }
                 return true
@@ -580,12 +672,6 @@ class DictationImeService : InputMethodService() {
         if (recording.get() || busy) return
         val ic = currentInputConnection ?: return
         action(ic)
-    }
-
-    private fun dismissClipboardSuggestion() {
-        if (userHasTyped) return
-        userHasTyped = true
-        suggestionBar?.visibility = View.GONE
     }
 
     private fun openAppForMic() {
@@ -877,48 +963,7 @@ class DictationImeService : InputMethodService() {
         val text = if (!hasImage) cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim() else null
         val hasData = hasImage || !text.isNullOrEmpty()
         clipHistButton?.visibility = if (hasData) View.VISIBLE else View.GONE
-        if (userHasTyped) return
-        val bar = suggestionBar ?: return
-        if (hasImage) {
-            suggestionText?.text = "تصویر در کلیپ‌بورد"
-            bar.visibility = View.VISIBLE
-            bar.tag = "image"
-        } else {
-            if (!text.isNullOrEmpty()) {
-                val preview = if (text.length > 40) text.substring(0, 40) + "…" else text
-                suggestionText?.text = "کلیپ‌بورد: $preview"
-                bar.visibility = View.VISIBLE
-                bar.tag = "text"
-            } else {
-                bar.visibility = View.GONE
-            }
-        }
-    }
-
-    private fun pasteClipboard() {
-        val ic = currentInputConnection ?: return
-        val bar = suggestionBar ?: return
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        if (bar.tag == "image") {
-            val clip = cm.primaryClip ?: return
-            val uri = clip.getItemAt(0).uri
-            if (uri != null) {
-                try {
-                    val info = InputContentInfo(uri, ClipDescription("image", arrayOf("image/*")), null)
-                    val ok = ic.commitContent(info, 0, null)
-                    if (!ok) {
-                        val t = clip.getItemAt(0).text?.toString()
-                        if (!t.isNullOrEmpty()) ic.commitText(t, 1)
-                    }
-                } catch (e: Throwable) {
-                    Log.e(tag, "E/ime: commitContent failed: $e")
-                }
-            }
-        } else {
-            val text = cm.primaryClip?.getItemAt(0)?.text?.toString()
-            if (!text.isNullOrEmpty()) ic.commitText(text, 1)
-        }
-        dismissClipboardSuggestion()
+        if (!hasData) clipboardPanel?.visibility = View.GONE
     }
 
     private fun updateUi(status: String?, preview: String?) {
@@ -973,7 +1018,6 @@ class DictationImeService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        userHasTyped = false
         refreshSuggestion()
     }
 
