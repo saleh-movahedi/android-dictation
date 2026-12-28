@@ -28,6 +28,7 @@ import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import java.io.File
@@ -45,6 +46,18 @@ class DictationImeService : InputMethodService() {
     private var previewView: TextView? = null
     private var micButton: Button? = null
     private var editButtons: List<Button> = emptyList()
+    private var modeKey: Button? = null
+    private var spaceKey: Button? = null
+    private var clipboardPanel: LinearLayout? = null
+    private var clipboardItemsContainer: LinearLayout? = null
+    private var lettersContainer: LinearLayout? = null
+    private var numbersContainer: LinearLayout? = null
+    private var symbolsContainer1: LinearLayout? = null
+    private var symbolsContainer2: LinearLayout? = null
+    private val keyButtons = mutableListOf<Button>()
+    private val clipHistory = mutableListOf<String>()
+    private var layoutMode = 0
+    private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
 
     private var enginePtr = 0L
     private var engineLang: String? = null
@@ -84,7 +97,38 @@ class DictationImeService : InputMethodService() {
         } catch (e: Throwable) {
             Log.e(tag, "E/ime: load native library failed: $e")
         }
+        registerClipListener()
         Log.i(tag, "I/ime: service created")
+    }
+
+    private fun registerClipListener() {
+        try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val l = ClipboardManager.OnPrimaryClipChangedListener {
+                val text = cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+                if (!text.isNullOrEmpty()) {
+                    clipHistory.remove(text)
+                    clipHistory.add(0, text)
+                    if (clipHistory.size > 12) clipHistory.removeAt(clipHistory.lastIndex)
+                }
+                main.post { refreshSuggestion() }
+            }
+            cm.addPrimaryClipChangedListener(l)
+            clipListener = l
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun seedClipHistory() {
+        try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val text = cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+            if (!text.isNullOrEmpty() && !clipHistory.contains(text)) {
+                clipHistory.add(0, text)
+                if (clipHistory.size > 12) clipHistory.removeAt(clipHistory.lastIndex)
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     override fun onEvaluateFullscreenMode(): Boolean = false
@@ -114,11 +158,13 @@ class DictationImeService : InputMethodService() {
         }
 
     override fun onCreateInputView(): View {
+        keyButtons.clear()
+        seedClipHistory()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
             setBackgroundColor(Color.parseColor("#0C1015"))
-            setPadding(dp(10), dp(8), dp(10), dp(10))
+            setPadding(dp(8), dp(6), dp(8), dp(8))
         }
 
         // Top bar: title, open app, hide keyboard.
@@ -126,7 +172,7 @@ class DictationImeService : InputMethodService() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val title = label("دیکتهٔ آفلاین", 14, Color.parseColor("#E9F0F7"), true)
+        val title = label("دیکتهٔ آفلاین", 13, Color.parseColor("#E9F0F7"), true)
         top.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         val openApp = smallButton("برنامه", Color.parseColor("#151B24"), Color.parseColor("#9AA7B5"))
         openApp.setOnClickListener { openAppForMic() }
@@ -136,78 +182,114 @@ class DictationImeService : InputMethodService() {
         top.addView(close)
         root.addView(top)
 
-        // Suggestion / clipboard bar.
+        // Tool row: suggestion chip + clipboard history + mic.
+        val toolRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         suggestionBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = rounded(Color.parseColor("#151B24"), 10)
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            visibility = View.GONE
+            setPadding(dp(8), dp(4), dp(8), dp(4))
         }
-        suggestionText = label("", 12, Color.parseColor("#9AA7B5"))
+        suggestionText = label("", 11, Color.parseColor("#9AA7B5"))
         suggestionBar!!.addView(suggestionText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         val pasteBtn = smallButton("پیست", Color.parseColor("#2DD4A7"), Color.parseColor("#06121C"))
         pasteBtn.setOnClickListener { pasteClipboard() }
         suggestionBar!!.addView(pasteBtn)
-        root.addView(suggestionBar, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(6); bottomMargin = dp(4) })
-
-        // Live preview of the current dictation.
-        previewView = TextView(this).apply {
+        toolRow.addView(suggestionBar, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val clipHistBtn = smallButton("📋", Color.parseColor("#151B24"), Color.parseColor("#9AA7B5"))
+        clipHistBtn.setOnClickListener { toggleClipboardPanel() }
+        toolRow.addView(clipHistBtn)
+        micButton = smallButton("🎤", Color.parseColor("#2DD4A7"), Color.parseColor("#06121C")).apply {
             textSize = 16f
+        }
+        micButton?.setOnClickListener { onMicClick() }
+        toolRow.addView(micButton)
+        root.addView(toolRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(6) })
+
+        // Clipboard history panel (hidden by default).
+        clipboardPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.parseColor("#151B24"), 10)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            visibility = View.GONE
+        }
+        val clipHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        clipHeader.addView(label("کلیپ‌بورد", 12, Color.parseColor("#E9F0F7"), true),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val clearClip = smallButton("پاک کردن", Color.parseColor("#1F2630"), Color.parseColor("#F2B45C"))
+        clearClip.setOnClickListener { clipHistory.clear(); rebuildClipboardPanel() }
+        clipHeader.addView(clearClip)
+        clipboardPanel!!.addView(clipHeader)
+        val scroll = ScrollView(this).apply { }
+        clipboardItemsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(clipboardItemsContainer)
+        clipboardPanel!!.addView(scroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(120)
+        ))
+        root.addView(clipboardPanel, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(4); bottomMargin = dp(4) })
+
+        // Live preview.
+        previewView = TextView(this).apply {
+            textSize = 14f
             setTextColor(Color.parseColor("#E9F0F7"))
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
             textDirection = View.TEXT_DIRECTION_RTL
             background = rounded(Color.parseColor("#151B24"), 12)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            setText("برای دیکته روی میکروفون بزنید")
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            text = "برای دیکته روی میکروفون بزنید"
         }
-        root.addView(
-            previewView,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(70)
-            ).apply {
-                topMargin = dp(8)
-                bottomMargin = dp(8)
+        root.addView(previewView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(50)
+        ).apply { topMargin = dp(6); bottomMargin = dp(6) })
+
+        // Mode containers.
+        val lang = currentLang()
+        lettersContainer = buildLettersContainer(lang)
+        numbersContainer = buildNumbersContainer()
+        symbolsContainer1 = buildSymbolsContainer(symbolsPage1())
+        symbolsContainer2 = buildSymbolsContainer(symbolsPage2())
+        root.addView(lettersContainer)
+        root.addView(numbersContainer)
+        root.addView(symbolsContainer1)
+        root.addView(symbolsContainer2)
+        numbersContainer!!.visibility = View.GONE
+        symbolsContainer1!!.visibility = View.GONE
+        symbolsContainer2!!.visibility = View.GONE
+
+        // Bottom row: mode key + space + right column (backspace/enter).
+        val bottomRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        modeKey = smallButton("123", Color.parseColor("#151B24"), Color.parseColor("#9AA7B5"))
+        modeKey?.setOnClickListener { cycleMode() }
+        bottomRow.addView(modeKey)
+        spaceKey = smallButton("فاصله", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7")).apply {
+            textSize = 13f
+            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                marginStart = dp(5); marginEnd = dp(5)
             }
-        )
-
-        // Punctuation quick bar.
-        val punctBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
         }
-        for (p in listOf(".", "،", "؟", "!", ":", "؛")) {
-            val b = smallButton(p, Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
-            b.setOnClickListener { commitWithAutoSpace(p) }
-            punctBar.addView(b)
-        }
-        root.addView(punctBar)
-
-        // Number row.
-        val numRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-        for (d in listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")) {
-            val b = smallButton(d, Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
-            b.setOnClickListener { key { it.commitText(d, 1) } }
-            numRow.addView(b)
-        }
-        root.addView(numRow)
-
-        // Editing keys row.
-        val editRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        spaceKey?.setOnTouchListener { _, e -> handleSpaceTouch(e) }
+        bottomRow.addView(spaceKey)
+        val rightCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
         val backspace = smallButton("⌫", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7")).apply {
-            textSize = 22f
-            setPadding(dp(22), dp(6), dp(22), dp(6))
-            layoutParams = LinearLayout.LayoutParams(dp(88), dp(46)).apply {
-                marginStart = dp(5); marginEnd = dp(5)
+            textSize = 18f
+            layoutParams = LinearLayout.LayoutParams(dp(56), dp(40)).apply {
+                marginStart = dp(5); marginEnd = dp(5); bottomMargin = dp(2)
             }
         }
         backspace.setOnTouchListener { v, event ->
@@ -225,73 +307,184 @@ class DictationImeService : InputMethodService() {
                 else -> false
             }
         }
-        val space = smallButton("فاصله", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
-        space.setOnClickListener { key { it.commitText(" ", 1) } }
-        space.setOnLongClickListener {
-            key { it.commitText(".", 1); it.commitText(" ", 1) }
-            true
-        }
+        keyButtons.add(backspace)
+        rightCol.addView(backspace)
         val enter = smallButton("↵", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7")).apply {
-            textSize = 22f
-            setPadding(dp(22), dp(6), dp(22), dp(6))
-            layoutParams = LinearLayout.LayoutParams(dp(88), dp(46)).apply {
-                marginStart = dp(5); marginEnd = dp(5)
+            textSize = 18f
+            layoutParams = LinearLayout.LayoutParams(dp(56), dp(40)).apply {
+                marginStart = dp(5); marginEnd = dp(5); topMargin = dp(2)
             }
         }
         enter.setOnClickListener { key { it.commitText("\n", 1) } }
+        keyButtons.add(enter)
+        rightCol.addView(enter)
+        bottomRow.addView(rightCol)
         val switchIme = smallButton("کیبورد", Color.parseColor("#151B24"), Color.parseColor("#9AA7B5"))
         switchIme.setOnClickListener {
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             imm.showInputMethodPicker()
         }
-        val left = smallButton("←", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7")).apply {
-            textSize = 18f
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(46)).apply { marginStart = dp(5); marginEnd = dp(5) }
-        }
-        left.setOnClickListener { moveCursor(-1) }
-        val right = smallButton("→", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7")).apply {
-            textSize = 18f
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(46)).apply { marginStart = dp(5); marginEnd = dp(5) }
-        }
-        right.setOnClickListener { moveCursor(1) }
-        editRow.addView(backspace)
-        editRow.addView(space)
-        editRow.addView(enter)
-        editRow.addView(left)
-        editRow.addView(right)
-        editRow.addView(switchIme)
-        editButtons = listOf(backspace, space, enter, left, right)
-        root.addView(editRow)
+        bottomRow.addView(switchIme)
+        root.addView(bottomRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(6) })
 
-        // Big microphone button.
-        micButton = Button(this).apply {
-            text = "🎤  شروع دیکته"
-            isAllCaps = false
-            textSize = 16f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#06121C"))
-            background = rounded(Color.parseColor("#2DD4A7"), 14)
-            setOnClickListener { onMicClick() }
-        }
-        root.addView(
-            micButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(52)
-            ).apply { topMargin = dp(8) }
-        )
-
-        statusView = label("", 11, Color.parseColor("#8C99A8")).apply {
+        statusView = label("", 10, Color.parseColor("#8C99A8")).apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, dp(4), 0, 0)
         }
         root.addView(statusView, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ))
 
         updateUi("برای دیکته روی میکروفون بزنید", "")
         return root
+    }
+
+    private fun buildLettersContainer(lang: String): LinearLayout {
+        val rows = if (lang == "fa") listOf(
+            listOf("ض", "ص", "ث", "ق", "ف", "غ", "ع", "ه", "خ", "ح", "ج", "چ"),
+            listOf("ش", "س", "ی", "ب", "ل", "ا", "ت", "ن", "م", "ک", "گ"),
+            listOf("ظ", "ط", "ز", "ر", "ذ", "د", "پ", "و")
+        ) else listOf(
+            listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
+            listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
+            listOf("z", "x", "c", "v", "b", "n", "m")
+        )
+        return buildKeyGrid(rows)
+    }
+
+    private fun buildNumbersContainer(): LinearLayout {
+        val rows = listOf(
+            listOf("7", "8", "9", "÷"),
+            listOf("4", "5", "6", "×"),
+            listOf("1", "2", "3", "-"),
+            listOf("0", ".", "=", "+")
+        )
+        return buildKeyGrid(rows)
+    }
+
+    private fun symbolsPage1(): List<List<String>> = listOf(
+        listOf(".", ",", "؟", "!", ";", ":"),
+        listOf("(", ")", "\"", "'", "@", "#"),
+        listOf("&", "*", "-", "+", "=", "/")
+    )
+
+    private fun symbolsPage2(): List<List<String>> = listOf(
+        listOf("$", "%", "^", "_", "~", "`"),
+        listOf("[", "]", "{", "}", "\\", "|"),
+        listOf("<", ">", "،", "؛", "«", "»")
+    )
+
+    private fun buildSymbolsContainer(rows: List<List<String>>): LinearLayout =
+        buildKeyGrid(rows)
+
+    private fun buildKeyGrid(rows: List<List<String>>): LinearLayout {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+        }
+        for (row in rows) {
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            for (k in row) {
+                val b = smallButton(k, Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
+                b.setOnClickListener { key { it.commitText(k, 1) } }
+                keyButtons.add(b)
+                r.addView(b)
+            }
+            container.addView(r)
+        }
+        return container
+    }
+
+    private fun toggleClipboardPanel() {
+        val p = clipboardPanel ?: return
+        p.visibility = if (p.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        if (p.visibility == View.VISIBLE) rebuildClipboardPanel()
+    }
+
+    private fun rebuildClipboardPanel() {
+        val c = clipboardItemsContainer ?: return
+        c.removeAllViews()
+        if (clipHistory.isEmpty()) {
+            c.addView(label("خالی", 12, Color.parseColor("#5B6775")))
+            return
+        }
+        for (t in clipHistory) {
+            val b = smallButton(if (t.length > 32) t.take(32) + "…" else t,
+                Color.parseColor("#1F2630"), Color.parseColor("#E9F0F7"))
+            b.setOnClickListener {
+                key { it.commitText(t, 1) }
+                clipboardPanel?.visibility = View.GONE
+            }
+            keyButtons.add(b)
+            c.addView(b)
+        }
+    }
+
+    private fun cycleMode() {
+        val next = (layoutMode + 1) % 4
+        switchMode(next)
+    }
+
+    private fun switchMode(mode: Int) {
+        layoutMode = mode
+        lettersContainer?.visibility = if (mode == 0) View.VISIBLE else View.GONE
+        numbersContainer?.visibility = if (mode == 1) View.VISIBLE else View.GONE
+        symbolsContainer1?.visibility = if (mode == 2) View.VISIBLE else View.GONE
+        symbolsContainer2?.visibility = if (mode == 3) View.VISIBLE else View.GONE
+        modeKey?.text = when (mode) {
+            0 -> "123"
+            1 -> "#+="
+            2 -> "2/2"
+            else -> "ABC"
+        }
+    }
+
+    private var spaceDownX = 0f
+    private var spaceMoved = false
+    private var spaceLongTriggered = false
+    private var spaceLongRunnable: Runnable? = null
+
+    private fun handleSpaceTouch(e: MotionEvent): Boolean {
+        when (e.action) {
+            MotionEvent.ACTION_DOWN -> {
+                spaceDownX = e.x
+                spaceMoved = false
+                spaceLongTriggered = false
+                val r = Runnable {
+                    spaceLongTriggered = true
+                    key { it.commitText(".", 1); it.commitText(" ", 1) }
+                }
+                spaceLongRunnable = r
+                main.postDelayed(r, 450L)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (Math.abs(e.x - spaceDownX) > dp(24)) {
+                    spaceMoved = true
+                    spaceLongRunnable?.let { main.removeCallbacks(it) }
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                spaceLongRunnable?.let { main.removeCallbacks(it) }
+                spaceLongRunnable = null
+                if (spaceLongTriggered) {
+                    // already handled
+                } else if (spaceMoved) {
+                    val delta = e.x - spaceDownX
+                    val steps = (Math.abs(delta) / dp(30)).toInt().coerceAtLeast(1).coerceAtMost(12)
+                    moveCursor(if (delta < 0) -steps else steps)
+                } else {
+                    key { it.commitText(" ", 1) }
+                }
+                return true
+            }
+            else -> return false
+        }
     }
 
     private fun moveCursor(delta: Int) {
@@ -699,7 +892,7 @@ class DictationImeService : InputMethodService() {
             }
         }
         val enabled = !busy && !recording.get()
-        editButtons.forEach { it.isEnabled = enabled; it.alpha = if (enabled) 1f else 0.4f }
+        keyButtons.forEach { it.isEnabled = enabled; it.alpha = if (enabled) 1f else 0.4f }
         if (preview != null) {
             if (preview.isEmpty()) {
                 previewView?.text = "متن دیکته این‌جا نمایش داده می‌شود"
@@ -770,6 +963,7 @@ class DictationImeService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        try { clipListener?.let { (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).removePrimaryClipChangedListener(it) } } catch (_: Throwable) {}
         cancelRequested.set(true)
         recording.set(false)
         try {
