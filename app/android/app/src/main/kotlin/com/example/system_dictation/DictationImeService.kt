@@ -409,11 +409,11 @@ class DictationImeService : InputMethodService() {
         var delay = 320L
         val runnable = object : Runnable {
             override fun run() {
-                if (backspaceMoved) return
-                key { deleteBackspace(it) }
+                if (this@DictationImeService.backspaceMoved) return
+                this@DictationImeService.key { deleteBackspace(it) }
                 delay = (delay * 0.7).toLong().coerceAtLeast(25L)
-                backspaceRepeat = this
-                main.postDelayed(this, delay)
+                this@DictationImeService.backspaceRepeat = this
+                this@DictationImeService.main.postDelayed(this, delay)
             }
         }
         backspaceRepeat = runnable
