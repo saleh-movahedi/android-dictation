@@ -174,6 +174,30 @@ class DictationImeService : InputMethodService() {
             }
         )
 
+        // Punctuation quick bar.
+        val punctBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        for (p in listOf(".", "،", "؟", "!", ":", "؛")) {
+            val b = smallButton(p, Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
+            b.setOnClickListener { commitWithAutoSpace(p) }
+            punctBar.addView(b)
+        }
+        root.addView(punctBar)
+
+        // Number row.
+        val numRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        for (d in listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")) {
+            val b = smallButton(d, Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
+            b.setOnClickListener { key { it.commitText(d, 1) } }
+            numRow.addView(b)
+        }
+        root.addView(numRow)
+
         // Editing keys row.
         val editRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -216,11 +240,23 @@ class DictationImeService : InputMethodService() {
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             imm.showInputMethodPicker()
         }
+        val left = smallButton("←", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7")).apply {
+            textSize = 18f
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(46)).apply { marginStart = dp(5); marginEnd = dp(5) }
+        }
+        left.setOnClickListener { moveCursor(-1) }
+        val right = smallButton("→", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7")).apply {
+            textSize = 18f
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(46)).apply { marginStart = dp(5); marginEnd = dp(5) }
+        }
+        right.setOnClickListener { moveCursor(1) }
         editRow.addView(backspace)
         editRow.addView(space)
         editRow.addView(enter)
+        editRow.addView(left)
+        editRow.addView(right)
         editRow.addView(switchIme)
-        editButtons = listOf(backspace, space, enter)
+        editButtons = listOf(backspace, space, enter, left, right)
         root.addView(editRow)
 
         // Big microphone button.
@@ -252,6 +288,25 @@ class DictationImeService : InputMethodService() {
 
         updateUi("برای دیکته روی میکروفون بزنید", "")
         return root
+    }
+
+    private fun moveCursor(delta: Int) {
+        key { ic ->
+            val before = ic.getTextBeforeCursor(4096, 0)?.toString() ?: ""
+            val after = ic.getTextAfterCursor(4096, 0)?.toString() ?: ""
+            val cur = before.length
+            val newPos = (cur + delta).coerceIn(0, before.length + after.length)
+            ic.setSelection(newPos, newPos)
+        }
+    }
+
+    private fun commitWithAutoSpace(text: String) {
+        key { ic ->
+            ic.commitText(text, 1)
+            if (text in listOf(".", "،", "؟", "!", ":", "؛")) {
+                ic.commitText(" ", 1)
+            }
+        }
     }
 
     private fun deleteBackspace(ic: InputConnection) {
