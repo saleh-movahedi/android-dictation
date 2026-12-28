@@ -365,6 +365,7 @@ class DictationImeService : InputMethodService() {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ))
 
+        switchMode(0)
         updateUi("برای دیکته روی میکروفون بزنید", "")
         refreshSuggestion()
         return root
