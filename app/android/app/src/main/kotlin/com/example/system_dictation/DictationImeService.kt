@@ -536,17 +536,31 @@ class DictationImeService : InputMethodService() {
         super.onFinishInputView(finishingInput)
     }
 
-    override fun onFinishComposingText() {
-        if (!committing && !recording.get()) {
-            // The host app finished/cleared composing (e.g. user pressed send).
-            sessionCommitted = ""
-            sessionPartial = ""
-            fieldPrefix = ""
-            lastComposingLen = 0
-            lastComposingText = null
-            main.post { updateUi("آماده است", "") }
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int,
+        composingStart: Int,
+        composingEnd: Int,
+    ) {
+        super.onUpdateSelection(
+            oldSelStart, oldSelEnd, newSelStart, newSelEnd,
+            candidatesStart, candidatesEnd, composingStart, composingEnd
+        )
+        if (!committing && !recording.get() && lastComposingText != null) {
+            // Host cleared the field (e.g. user pressed send): reset keyboard state.
+            if (composingStart == composingEnd && newSelStart == 0 && newSelEnd == 0) {
+                sessionCommitted = ""
+                sessionPartial = ""
+                fieldPrefix = ""
+                lastComposingLen = 0
+                lastComposingText = null
+                main.post { updateUi("آماده است", "") }
+            }
         }
-        super.onFinishComposingText()
     }
 
     override fun onDestroy() {
