@@ -48,6 +48,10 @@ class Settings {
   double? windowHeight;
   double? windowX;
   double? windowY;
+  double fontSize;
+  double lineHeight;
+  double boxPadding;
+  double micSize;
 
   Settings({
     this.lang = 'fa',
@@ -56,6 +60,10 @@ class Settings {
     this.windowHeight,
     this.windowX,
     this.windowY,
+    this.fontSize = 19,
+    this.lineHeight = 1.6,
+    this.boxPadding = 10,
+    this.micSize = 96,
   });
 
   Map<String, Object?> toJson() => {
@@ -65,6 +73,10 @@ class Settings {
         'windowHeight': windowHeight,
         'windowX': windowX,
         'windowY': windowY,
+        'fontSize': fontSize,
+        'lineHeight': lineHeight,
+        'boxPadding': boxPadding,
+        'micSize': micSize,
       };
 
   factory Settings.fromJson(Map<String, Object?> j) => Settings(
@@ -74,6 +86,10 @@ class Settings {
         windowHeight: (j['windowHeight'] as num?)?.toDouble(),
         windowX: (j['windowX'] as num?)?.toDouble(),
         windowY: (j['windowY'] as num?)?.toDouble(),
+        fontSize: (j['fontSize'] as num?)?.toDouble() ?? 19,
+        lineHeight: (j['lineHeight'] as num?)?.toDouble() ?? 1.6,
+        boxPadding: (j['boxPadding'] as num?)?.toDouble() ?? 10,
+        micSize: (j['micSize'] as num?)?.toDouble() ?? 96,
       );
 }
 

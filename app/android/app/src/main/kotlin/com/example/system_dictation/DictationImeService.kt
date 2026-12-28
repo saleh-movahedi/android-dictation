@@ -51,6 +51,7 @@ class DictationImeService : InputMethodService() {
     private var sessionCommitted = ""
     private var sessionPartial = ""
     private var fieldPrefix = ""
+    private var committedInField = ""
     @Volatile
     private var busy = false
     @Volatile
@@ -156,16 +157,16 @@ class DictationImeService : InputMethodService() {
             gravity = Gravity.CENTER
         }
         val backspace = smallButton("⌫", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7")).apply {
-            textSize = 20f
-            setPadding(dp(18), dp(6), dp(18), dp(6))
-            layoutParams = LinearLayout.LayoutParams(dp(58), dp(46)).apply {
+            textSize = 22f
+            setPadding(dp(22), dp(6), dp(22), dp(6))
+            layoutParams = LinearLayout.LayoutParams(dp(88), dp(46)).apply {
                 marginStart = dp(5); marginEnd = dp(5)
             }
         }
         backspace.setOnTouchListener { v, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    key { it.deleteSurroundingText(1, 0) }
+                    key { deleteBackspace(it) }
                     startBackspaceRepeat()
                     true
                 }
@@ -180,9 +181,9 @@ class DictationImeService : InputMethodService() {
         val space = smallButton("فاصله", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
         space.setOnClickListener { key { it.commitText(" ", 1) } }
         val enter = smallButton("↵", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7")).apply {
-            textSize = 20f
-            setPadding(dp(18), dp(6), dp(18), dp(6))
-            layoutParams = LinearLayout.LayoutParams(dp(58), dp(46)).apply {
+            textSize = 22f
+            setPadding(dp(22), dp(6), dp(22), dp(6))
+            layoutParams = LinearLayout.LayoutParams(dp(88), dp(46)).apply {
                 marginStart = dp(5); marginEnd = dp(5)
             }
         }
@@ -230,18 +231,27 @@ class DictationImeService : InputMethodService() {
         return root
     }
 
+    private fun deleteBackspace(ic: InputConnection) {
+        val sel = try { ic.getSelectedText(0) } catch (_: Throwable) { null }
+        if (!sel.isNullOrEmpty()) {
+            ic.commitText("", 1)
+        } else {
+            ic.deleteSurroundingText(1, 0)
+        }
+    }
+
     private fun startBackspaceRepeat() {
-        var delay = 300L
+        var delay = 320L
         val runnable = object : Runnable {
             override fun run() {
-                key { it.deleteSurroundingText(1, 0) }
-                delay = (delay * 0.8).toLong().coerceAtLeast(40L)
+                key { deleteBackspace(it) }
+                delay = (delay * 0.7).toLong().coerceAtLeast(25L)
                 backspaceRepeat = this
                 main.postDelayed(this, delay)
             }
         }
         backspaceRepeat = runnable
-        main.postDelayed(runnable, 300L)
+        main.postDelayed(runnable, 320L)
     }
 
     private fun stopBackspaceRepeat() {
@@ -320,6 +330,7 @@ class DictationImeService : InputMethodService() {
         sessionCommitted = ""
         sessionPartial = ""
         fieldPrefix = computeFieldPrefix()
+        committedInField = ""
         lastComposingLen = 0
         lastComposingText = null
         updateUi("در حال آماده‌سازی مدل…", "")
@@ -468,25 +479,48 @@ class DictationImeService : InputMethodService() {
     }
 
     private fun showLive(committed: String, partial: String) {
-        // Keep the dictated text in the keyboard's own preview while recording.
-        // It is transferred to the input field only once, when dictation ends.
-        // This avoids conflicts if the host app (e.g. Telegram) clears its field
-        // (for example when the user presses send) during dictation.
         val text = joinText(committed, partial)
         updateUi(null, text)
+        commitFinalized(committed)
+    }
+
+    private fun commitFinalized(committed: String) {
+        if (committed.isEmpty()) return
+        val ic = currentInputConnection ?: return
+        if (committed == committedInField) return
+        if (!committed.startsWith(committedInField)) {
+            // Engine revised the text; reset the tracked committed part.
+            committedInField = ""
+        }
+        val delta = committed.substring(committedInField.length)
+        if (delta.isEmpty()) return
+        committing = true
+        try {
+            val toCommit = if (committedInField.isEmpty()) fieldPrefix + delta else delta
+            ic.commitText(toCommit, 1)
+        } finally {
+            committing = false
+        }
+        committedInField = committed
     }
 
     private fun finishDictation(finalText: String) {
         val ic = currentInputConnection
-        if (finalText.isEmpty()) {
+        val text = finalText.trim()
+        if (text.isEmpty()) {
             clearComposing()
         } else if (ic != null) {
             committing = true
             try {
                 ic.finishComposingText()
+                val base = committedInField
+                val remaining = if (finalText.startsWith(base)) finalText.substring(base.length) else finalText
                 val before = ic.getTextBeforeCursor(4096, 0)?.toString() ?: ""
-                if (!before.trimEnd().endsWith(finalText.trim())) {
-                    ic.commitText(fieldPrefix + finalText, 1)
+                if (remaining.trim().isNotEmpty() &&
+                    !before.trimEnd().endsWith(remaining.trim()) &&
+                    !before.trimEnd().endsWith(text)) {
+                    val toCommit = if (base.isEmpty()) fieldPrefix + remaining else remaining
+                    ic.commitText(toCommit, 1)
                 }
                 ic.finishComposingText()
             } finally {
@@ -494,6 +528,7 @@ class DictationImeService : InputMethodService() {
             }
         }
         fieldPrefix = ""
+        committedInField = ""
         lastComposingLen = 0
         lastComposingText = null
         updateUi("متن نوشته شد", "")
@@ -591,6 +626,7 @@ class DictationImeService : InputMethodService() {
                 sessionCommitted = ""
                 sessionPartial = ""
                 fieldPrefix = ""
+                committedInField = ""
                 lastComposingLen = 0
                 lastComposingText = null
                 main.post { updateUi("آماده است", "") }

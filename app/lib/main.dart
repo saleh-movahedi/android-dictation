@@ -417,6 +417,8 @@ class _DictateViewState extends State<DictateView> {
         const ExtendSelectionToNextWordBoundaryOrCaretLocationIntent(forward: true),
     SingleActivator(LogicalKeyboardKey.arrowRight, control: true, shift: true):
         const ExtendSelectionToNextWordBoundaryOrCaretLocationIntent(forward: false),
+    SingleActivator(LogicalKeyboardKey.insert, shift: true):
+        const PasteTextIntent(SelectionChangedCause.keyboard),
   };
 
   DictationController get c => widget.controller;
@@ -507,6 +509,7 @@ class _DictateViewState extends State<DictateView> {
   Widget build(BuildContext context) {
     final busy = c.loading || c.preparing;
     final installed = c.installedPackFor(c.lang);
+    final s = c.store.settings;
     final status = c.recording
         ? 'در حال ضبط… برای پایان روی دکمه بزنید'
         : busy
@@ -516,13 +519,13 @@ class _DictateViewState extends State<DictateView> {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 760),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(28, 22, 28, 28),
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
           children: [
             Row(
               children: [
                 const Expanded(
                   child: Text('دیکتهٔ آفلاین',
-                      style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
                 ),
                 _Chip(
                   icon: installed == null ? Icons.error_outline : Icons.offline_bolt,
@@ -535,19 +538,24 @@ class _DictateViewState extends State<DictateView> {
                 ),
               ],
             ),
-            const SizedBox(height: 30),
-            Center(
-              child: _MicButton(
-                recording: c.recording,
-                busy: busy,
-                enabled: installed != null,
-                onTap: () => c.recording ? c.stop() : c.start(),
-              ),
-            ),
-            const SizedBox(height: 14),
-            Center(
-              child: Text(status,
-                  style: const TextStyle(color: Color(0xFF9AA7B5), fontSize: 15)),
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                _MicButton(
+                  size: s.micSize,
+                  recording: c.recording,
+                  busy: busy,
+                  enabled: installed != null,
+                  onTap: () => c.recording ? c.stop() : c.start(),
+                ),
+                const SizedBox(width: 14),
+                Flexible(
+                  child: Text(status,
+                      style: const TextStyle(
+                          color: Color(0xFF9AA7B5), fontSize: 14)),
+                ),
+              ],
             ),
             if (c.error != null) ...[
               const SizedBox(height: 18),
@@ -575,10 +583,10 @@ class _DictateViewState extends State<DictateView> {
                 ),
               ),
             ],
-            const SizedBox(height: 22),
+            const SizedBox(height: 12),
             Card(
               child: Padding(
-                padding: const EdgeInsets.all(18),
+                padding: const EdgeInsets.all(12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -587,7 +595,7 @@ class _DictateViewState extends State<DictateView> {
                         const Expanded(
                           child: Text('متن',
                               style: TextStyle(
-                                  fontSize: 15, fontWeight: FontWeight.w700)),
+                                  fontSize: 14, fontWeight: FontWeight.w700)),
                         ),
                         if (_text.text.isNotEmpty)
                           IconButton(
@@ -605,11 +613,12 @@ class _DictateViewState extends State<DictateView> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 4),
                     Container(
                       width: double.infinity,
                       constraints: const BoxConstraints(minHeight: 190),
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                      padding: EdgeInsets.fromLTRB(
+                          s.boxPadding, s.boxPadding, s.boxPadding, s.boxPadding),
                       decoration: BoxDecoration(
                         color: const Color(0xFF0E131A),
                         borderRadius: BorderRadius.circular(14),
@@ -627,10 +636,10 @@ class _DictateViewState extends State<DictateView> {
                         textDirection: TextDirection.rtl,
                         keyboardType: TextInputType.multiline,
                         cursorColor: const Color(0xFF2DD4A7),
-                        style: const TextStyle(
-                          fontSize: 19,
-                          height: 1.9,
-                          color: Color(0xFFE9F0F7),
+                        style: TextStyle(
+                          fontSize: s.fontSize,
+                          height: s.lineHeight,
+                          color: const Color(0xFFE9F0F7),
                           fontFamily: 'Vazirmatn',
                         ),
                         decoration: const InputDecoration(
@@ -712,11 +721,13 @@ class _Dot extends StatelessWidget {
 }
 
 class _MicButton extends StatelessWidget {
+  final double size;
   final bool recording;
   final bool busy;
   final bool enabled;
   final VoidCallback onTap;
   const _MicButton({
+    this.size = 96,
     required this.recording,
     required this.busy,
     required this.enabled,
@@ -739,8 +750,8 @@ class _MicButton extends StatelessWidget {
         ],
       ),
       child: SizedBox(
-        width: 132,
-        height: 132,
+        width: size,
+        height: size,
         child: Material(
           color: Colors.transparent,
           shape: const CircleBorder(),
@@ -771,7 +782,7 @@ class _MicButton extends StatelessWidget {
                     )
                   : Icon(
                       recording ? Icons.stop_rounded : Icons.mic_rounded,
-                      size: 54,
+                      size: size * 0.4,
                       color: const Color(0xFF06121C),
                     ),
             ),
@@ -1254,9 +1265,16 @@ class _AndroidKeyboardCardState extends State<AndroidKeyboardCard> {
   }
 }
 
-class SettingsView extends StatelessWidget {
+class SettingsView extends StatefulWidget {
   final DictationController controller;
   const SettingsView({super.key, required this.controller});
+
+  @override
+  State<SettingsView> createState() => _SettingsViewState();
+}
+
+class _SettingsViewState extends State<SettingsView> {
+  DictationController get controller => widget.controller;
 
   @override
   Widget build(BuildContext context) {
@@ -1307,6 +1325,44 @@ class SettingsView extends StatelessWidget {
                 },
               ),
             ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('ظاهر و اندازه‌ها',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 10),
+                _slider('اندازهٔ متن', store.settings.fontSize, 14, 26, (v) {
+                  store.settings.fontSize = v;
+                  store.saveSettings();
+                  controller.refresh();
+                  setState(() {});
+                }),
+                _slider('فاصلهٔ خطوط', store.settings.lineHeight, 1.2, 2.4, (v) {
+                  store.settings.lineHeight = v;
+                  store.saveSettings();
+                  controller.refresh();
+                  setState(() {});
+                }),
+                _slider('حاشیهٔ باکس متن', store.settings.boxPadding, 4, 24, (v) {
+                  store.settings.boxPadding = v;
+                  store.saveSettings();
+                  controller.refresh();
+                  setState(() {});
+                }),
+                _slider('اندازهٔ دکمهٔ میکروفون', store.settings.micSize, 64, 160, (v) {
+                  store.settings.micSize = v;
+                  store.saveSettings();
+                  controller.refresh();
+                  setState(() {});
+                }),
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 16),
@@ -1523,6 +1579,29 @@ class _ErrorCard extends StatelessWidget {
       ),
     );
   }
+}
+
+Widget _slider(String label, double value, double min, double max,
+    ValueChanged<double> onChanged) {
+  return Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Row(
+      children: [
+        SizedBox(width: 150, child: Text(label)),
+        Expanded(
+          child: Slider(
+            value: value.clamp(min, max),
+            min: min,
+            max: max,
+            divisions: ((max - min) * 2).round(),
+            label: value.toStringAsFixed(1),
+            onChanged: onChanged,
+          ),
+        ),
+        SizedBox(width: 44, child: Text(value.toStringAsFixed(1))),
+      ],
+    ),
+  );
 }
 
 void _toast(BuildContext context, String text) {
