@@ -45,12 +45,10 @@ class DictationImeService : InputMethodService() {
     private var statusView: TextView? = null
     private var previewView: TextView? = null
     private var micButton: Button? = null
-    private var editButtons: List<Button> = emptyList()
     private var modeKey: Button? = null
     private var spaceKey: Button? = null
     private var clipboardPanel: LinearLayout? = null
     private var clipboardItemsContainer: LinearLayout? = null
-    private var lettersContainer: LinearLayout? = null
     private var numbersContainer: LinearLayout? = null
     private var symbolsContainer1: LinearLayout? = null
     private var symbolsContainer2: LinearLayout? = null
@@ -78,6 +76,7 @@ class DictationImeService : InputMethodService() {
     private var backspaceRepeat: Runnable? = null
     private var suggestionBar: LinearLayout? = null
     private var suggestionText: TextView? = null
+    private var userHasTyped = false
 
     private val tag = "Dictation"
 
@@ -150,16 +149,32 @@ class DictationImeService : InputMethodService() {
             background = rounded(bg, 10)
             minWidth = 0
             minimumWidth = 0
-            setPadding(dp(10), dp(4), dp(10), dp(4))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 dp(40)
-            ).apply { marginStart = dp(5); marginEnd = dp(5) }
+            ).apply { marginStart = dp(4); marginEnd = dp(4) }
+        }
+
+    private fun keyButton(text: String, bg: Int, fg: Int, size: Float = 15f): Button =
+        Button(this).apply {
+            this.text = text
+            isAllCaps = false
+            textSize = size
+            setTextColor(fg)
+            background = rounded(bg, 10)
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply {
+                marginStart = dp(3); marginEnd = dp(3); topMargin = dp(2); bottomMargin = dp(2)
+            }
         }
 
     override fun onCreateInputView(): View {
         keyButtons.clear()
         seedClipHistory()
+        userHasTyped = false
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
@@ -199,10 +214,10 @@ class DictationImeService : InputMethodService() {
         pasteBtn.setOnClickListener { pasteClipboard() }
         suggestionBar!!.addView(pasteBtn)
         toolRow.addView(suggestionBar, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        val clipHistBtn = smallButton("📋", Color.parseColor("#151B24"), Color.parseColor("#9AA7B5"))
+        val clipHistBtn = smallButton("≡", Color.parseColor("#151B24"), Color.parseColor("#9AA7B5"))
         clipHistBtn.setOnClickListener { toggleClipboardPanel() }
         toolRow.addView(clipHistBtn)
-        micButton = smallButton("🎤", Color.parseColor("#2DD4A7"), Color.parseColor("#06121C")).apply {
+        micButton = smallButton("●", Color.parseColor("#2DD4A7"), Color.parseColor("#06121C")).apply {
             textSize = 16f
         }
         micButton?.setOnClickListener { onMicClick() }
@@ -241,7 +256,7 @@ class DictationImeService : InputMethodService() {
         // Live preview.
         previewView = TextView(this).apply {
             textSize = 14f
-            setTextColor(Color.parseColor("#E9F0F7"))
+            setTextColor(Color.parseColor("#5B6775"))
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
             textDirection = View.TEXT_DIRECTION_RTL
             background = rounded(Color.parseColor("#151B24"), 12)
@@ -253,20 +268,16 @@ class DictationImeService : InputMethodService() {
         ).apply { topMargin = dp(6); bottomMargin = dp(6) })
 
         // Mode containers.
-        val lang = currentLang()
-        lettersContainer = buildLettersContainer(lang)
         numbersContainer = buildNumbersContainer()
         symbolsContainer1 = buildSymbolsContainer(symbolsPage1())
         symbolsContainer2 = buildSymbolsContainer(symbolsPage2())
-        root.addView(lettersContainer)
         root.addView(numbersContainer)
         root.addView(symbolsContainer1)
         root.addView(symbolsContainer2)
-        numbersContainer!!.visibility = View.GONE
         symbolsContainer1!!.visibility = View.GONE
         symbolsContainer2!!.visibility = View.GONE
 
-        // Bottom row: mode key + space + right column (backspace/enter).
+        // Bottom row: mode key + space + right column (backspace/enter) + keyboard switch.
         val bottomRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -286,15 +297,23 @@ class DictationImeService : InputMethodService() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
-        val backspace = smallButton("⌫", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7")).apply {
-            textSize = 18f
-            layoutParams = LinearLayout.LayoutParams(dp(56), dp(40)).apply {
+        val backspace = Button(this).apply {
+            text = "⌫"
+            isAllCaps = false
+            textSize = 20f
+            setTextColor(Color.parseColor("#E9F0F7"))
+            background = rounded(Color.parseColor("#151B24"), 10)
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            layoutParams = LinearLayout.LayoutParams(dp(64), dp(44)).apply {
                 marginStart = dp(5); marginEnd = dp(5); bottomMargin = dp(2)
             }
         }
         backspace.setOnTouchListener { v, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
+                    dismissClipboardSuggestion()
                     key { deleteBackspace(it) }
                     startBackspaceRepeat()
                     true
@@ -309,17 +328,27 @@ class DictationImeService : InputMethodService() {
         }
         keyButtons.add(backspace)
         rightCol.addView(backspace)
-        val enter = smallButton("↵", Color.parseColor("#151B24"), Color.parseColor("#E9F0F7")).apply {
-            textSize = 18f
-            layoutParams = LinearLayout.LayoutParams(dp(56), dp(40)).apply {
+        val enter = Button(this).apply {
+            text = "↵"
+            isAllCaps = false
+            textSize = 20f
+            setTextColor(Color.parseColor("#E9F0F7"))
+            background = rounded(Color.parseColor("#151B24"), 10)
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            layoutParams = LinearLayout.LayoutParams(dp(64), dp(44)).apply {
                 marginStart = dp(5); marginEnd = dp(5); topMargin = dp(2)
             }
         }
-        enter.setOnClickListener { key { it.commitText("\n", 1) } }
+        enter.setOnClickListener {
+            dismissClipboardSuggestion()
+            key { it.commitText("\n", 1) }
+        }
         keyButtons.add(enter)
         rightCol.addView(enter)
         bottomRow.addView(rightCol)
-        val switchIme = smallButton("کیبورد", Color.parseColor("#151B24"), Color.parseColor("#9AA7B5"))
+        val switchIme = smallButton("⌨", Color.parseColor("#151B24"), Color.parseColor("#9AA7B5"))
         switchIme.setOnClickListener {
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             imm.showInputMethodPicker()
@@ -337,28 +366,16 @@ class DictationImeService : InputMethodService() {
         ))
 
         updateUi("برای دیکته روی میکروفون بزنید", "")
+        refreshSuggestion()
         return root
-    }
-
-    private fun buildLettersContainer(lang: String): LinearLayout {
-        val rows = if (lang == "fa") listOf(
-            listOf("ض", "ص", "ث", "ق", "ف", "غ", "ع", "ه", "خ", "ح", "ج", "چ"),
-            listOf("ش", "س", "ی", "ب", "ل", "ا", "ت", "ن", "م", "ک", "گ"),
-            listOf("ظ", "ط", "ز", "ر", "ذ", "د", "پ", "و")
-        ) else listOf(
-            listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
-            listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
-            listOf("z", "x", "c", "v", "b", "n", "m")
-        )
-        return buildKeyGrid(rows)
     }
 
     private fun buildNumbersContainer(): LinearLayout {
         val rows = listOf(
-            listOf("7", "8", "9", "÷"),
-            listOf("4", "5", "6", "×"),
-            listOf("1", "2", "3", "-"),
-            listOf("0", ".", "=", "+")
+            listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"),
+            listOf("@", "#", "$", "%", "&", "-", "+", "(", ")", "/"),
+            listOf("*", "\"", "'", ";", ":", "!", "?", "="),
+            listOf("فاصله")
         )
         return buildKeyGrid(rows)
     }
@@ -389,8 +406,11 @@ class DictationImeService : InputMethodService() {
                 gravity = Gravity.CENTER
             }
             for (k in row) {
-                val b = smallButton(k, Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
-                b.setOnClickListener { key { it.commitText(k, 1) } }
+                val b = keyButton(k, Color.parseColor("#151B24"), Color.parseColor("#E9F0F7"))
+                b.setOnClickListener {
+                    dismissClipboardSuggestion()
+                    if (k == "فاصله") key { it.commitText(" ", 1) } else key { commitWithAutoSpace(k) }
+                }
                 keyButtons.add(b)
                 r.addView(b)
             }
@@ -418,6 +438,7 @@ class DictationImeService : InputMethodService() {
             b.setOnClickListener {
                 key { it.commitText(t, 1) }
                 clipboardPanel?.visibility = View.GONE
+                dismissClipboardSuggestion()
             }
             keyButtons.add(b)
             c.addView(b)
@@ -425,21 +446,20 @@ class DictationImeService : InputMethodService() {
     }
 
     private fun cycleMode() {
-        val next = (layoutMode + 1) % 4
+        val next = (layoutMode + 1) % 3
         switchMode(next)
     }
 
     private fun switchMode(mode: Int) {
         layoutMode = mode
-        lettersContainer?.visibility = if (mode == 0) View.VISIBLE else View.GONE
-        numbersContainer?.visibility = if (mode == 1) View.VISIBLE else View.GONE
-        symbolsContainer1?.visibility = if (mode == 2) View.VISIBLE else View.GONE
-        symbolsContainer2?.visibility = if (mode == 3) View.VISIBLE else View.GONE
+        numbersContainer?.visibility = if (mode == 0) View.VISIBLE else View.GONE
+        symbolsContainer1?.visibility = if (mode == 1) View.VISIBLE else View.GONE
+        symbolsContainer2?.visibility = if (mode == 2) View.VISIBLE else View.GONE
+        spaceKey?.visibility = if (mode == 0) View.GONE else View.VISIBLE
         modeKey?.text = when (mode) {
-            0 -> "123"
-            1 -> "#+="
-            2 -> "2/2"
-            else -> "ABC"
+            0 -> "#+="
+            1 -> "=<"
+            else -> "123"
         }
     }
 
@@ -479,6 +499,7 @@ class DictationImeService : InputMethodService() {
                     val steps = (Math.abs(delta) / dp(30)).toInt().coerceAtLeast(1).coerceAtMost(12)
                     moveCursor(if (delta < 0) -steps else steps)
                 } else {
+                    dismissClipboardSuggestion()
                     key { it.commitText(" ", 1) }
                 }
                 return true
@@ -538,6 +559,12 @@ class DictationImeService : InputMethodService() {
         if (recording.get() || busy) return
         val ic = currentInputConnection ?: return
         action(ic)
+    }
+
+    private fun dismissClipboardSuggestion() {
+        if (userHasTyped) return
+        userHasTyped = true
+        suggestionBar?.visibility = View.GONE
     }
 
     private fun openAppForMic() {
@@ -764,7 +791,6 @@ class DictationImeService : InputMethodService() {
         val ic = currentInputConnection ?: return
         if (committed == committedInField) return
         if (!committed.startsWith(committedInField)) {
-            // Engine revised the text; reset the tracked committed part.
             committedInField = ""
         }
         val delta = committed.substring(committedInField.length)
@@ -824,6 +850,7 @@ class DictationImeService : InputMethodService() {
 
     /// Update the preview and status. A null status keeps the old status.
     private fun refreshSuggestion() {
+        if (userHasTyped) return
         val bar = suggestionBar ?: return
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val desc = cm.primaryClipDescription
@@ -868,6 +895,7 @@ class DictationImeService : InputMethodService() {
             val text = cm.primaryClip?.getItemAt(0)?.text?.toString()
             if (!text.isNullOrEmpty()) ic.commitText(text, 1)
         }
+        dismissClipboardSuggestion()
     }
 
     private fun updateUi(status: String?, preview: String?) {
@@ -880,7 +908,7 @@ class DictationImeService : InputMethodService() {
                 setTextColor(Color.WHITE)
                 isEnabled = true
             } else {
-                text = if (busy) "در حال آماده‌سازی…" else "🎤  شروع دیکته"
+                text = if (busy) "در حال آماده‌سازی…" else "●  شروع دیکته"
                 background = rounded(
                     if (busy) Color.parseColor("#334155") else Color.parseColor("#2DD4A7"),
                     14
@@ -894,8 +922,8 @@ class DictationImeService : InputMethodService() {
         val enabled = !busy && !recording.get()
         keyButtons.forEach { it.isEnabled = enabled; it.alpha = if (enabled) 1f else 0.4f }
         if (preview != null) {
-            if (preview.isEmpty()) {
-                previewView?.text = "متن دیکته این‌جا نمایش داده می‌شود"
+            if (preview.isEmpty() || (!recording.get() && !busy)) {
+                previewView?.text = "برای دیکته روی میکروفون بزنید"
                 previewView?.setTextColor(Color.parseColor("#5B6775"))
             } else {
                 val committedLen = if (sessionPartial.isEmpty()) {
@@ -926,6 +954,7 @@ class DictationImeService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        userHasTyped = false
         refreshSuggestion()
     }
 
@@ -949,7 +978,6 @@ class DictationImeService : InputMethodService() {
             candidatesStart, candidatesEnd
         )
         if (!committing && !recording.get() && lastComposingText != null) {
-            // Host cleared the field (e.g. user pressed send): reset keyboard state.
             if (newSelStart == 0 && newSelEnd == 0) {
                 sessionCommitted = ""
                 sessionPartial = ""
@@ -981,7 +1009,6 @@ class DictationImeService : InputMethodService() {
             } catch (_: InterruptedException) {
             }
         }
-        // If the worker is still running, do not free its native pointers.
         if (t != null && t.isAlive) {
             super.onDestroy()
             return
