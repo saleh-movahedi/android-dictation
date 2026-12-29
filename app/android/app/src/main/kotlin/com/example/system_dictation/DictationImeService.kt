@@ -54,6 +54,8 @@ class DictationImeService : InputMethodService() {
     private var spaceKey: Button? = null
     private var clipboardPanel: LinearLayout? = null
     private var clipHistButton: ImageButton? = null
+    private var backspaceButton: Button? = null
+    private var enterButton: Button? = null
     private var clipboardItemsContainer: LinearLayout? = null
     private var numbersContainer: LinearLayout? = null
     private var symbolsContainer1: LinearLayout? = null
@@ -340,6 +342,7 @@ class DictationImeService : InputMethodService() {
             gravity = Gravity.CENTER
         }
         val backspace = Button(this).apply {
+            backspaceButton = this
             text = ""
             isAllCaps = false
             background = rounded(Color.parseColor("#2DD4A7"), 10)
@@ -368,9 +371,9 @@ class DictationImeService : InputMethodService() {
                 else -> false
             }
         }
-        keyButtons.add(backspace)
         rightCol.addView(backspace)
         val enter = Button(this).apply {
+            enterButton = this
             text = ""
             isAllCaps = false
             background = rounded(Color.parseColor("#2DD4A7"), 10)
@@ -387,7 +390,6 @@ class DictationImeService : InputMethodService() {
         enter.setOnClickListener {
             editKey { it.commitText("\n", 1) }
         }
-        keyButtons.add(enter)
         rightCol.addView(enter)
         bottomRow.addView(rightCol)
         root.addView(bottomRow, LinearLayout.LayoutParams(
@@ -1005,6 +1007,13 @@ class DictationImeService : InputMethodService() {
         }
         val enabled = !busy && !recording.get()
         keyButtons.forEach { it.isEnabled = enabled; it.alpha = if (enabled) 1f else 0.4f }
+        // Backspace and enter stay active while recording, so the user can
+        // edit text already in the field. They are disabled only while busy.
+        val editEnabled = !busy
+        listOf(backspaceButton, enterButton).forEach {
+            it?.isEnabled = editEnabled
+            it?.alpha = if (editEnabled) 1f else 0.4f
+        }
         if (preview != null) {
             if (preview.isEmpty() || (!recording.get() && !busy)) {
                 previewView?.text = "برای دیکته روی میکروفون بزنید"
