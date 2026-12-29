@@ -679,19 +679,16 @@ class DictationImeService : InputMethodService() {
         backspaceRepeat = null
     }
 
+    /// All keys stay usable while recording, so the user can insert numbers,
+    /// symbols or edit text during dictation. Only the short processing step
+    /// blocks input.
     private fun key(action: (InputConnection) -> Unit) {
-        if (recording.get() || busy) return
-        val ic = currentInputConnection ?: return
-        action(ic)
-    }
-
-    /// Like key(), but allowed while recording, so the user can edit text
-    /// already in the field (backspace / enter) during dictation.
-    private fun editKey(action: (InputConnection) -> Unit) {
         if (busy) return
         val ic = currentInputConnection ?: return
         action(ic)
     }
+
+    private fun editKey(action: (InputConnection) -> Unit) = key(action)
 
     private fun openAppForMic() {
         val intent = Intent(this, MainActivity::class.java).apply {
@@ -1005,14 +1002,13 @@ class DictationImeService : InputMethodService() {
                 isEnabled = !busy
             }
         }
-        val enabled = !busy && !recording.get()
+        // Keep every key active while recording. Only the short processing
+        // step disables them.
+        val enabled = !busy
         keyButtons.forEach { it.isEnabled = enabled; it.alpha = if (enabled) 1f else 0.4f }
-        // Backspace and enter stay active while recording, so the user can
-        // edit text already in the field. They are disabled only while busy.
-        val editEnabled = !busy
         listOf(backspaceButton, enterButton).forEach {
-            it?.isEnabled = editEnabled
-            it?.alpha = if (editEnabled) 1f else 0.4f
+            it?.isEnabled = enabled
+            it?.alpha = if (enabled) 1f else 0.4f
         }
         if (preview != null) {
             if (preview.isEmpty() || (!recording.get() && !busy)) {
