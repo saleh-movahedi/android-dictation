@@ -33,17 +33,24 @@ class DictationController extends ChangeNotifier {
   bool recording = false;
   bool preparing = false;
 
-  /// Final text in the box: previous sessions, user edits and recognized words.
+  /// Document text in the box. Only the user (or a finished dictation result)
+  /// changes it; live recognition never writes into it.
   String committed = '';
+
+  /// Words of the current recording session that are already final.
+  String sessionCommitted = '';
+
+  /// Current unfinished guess of the recording session.
   String partial = '';
   String? error;
-  String _lastSessionCommitted = '';
 
-  /// Final text plus the current unfinished guess.
-  String get text {
-    if (partial.isEmpty) return committed;
-    return _joinText(committed, partial);
-  }
+  /// Last selection reported by the text box. It gives the insertion point
+  /// when recording stops.
+  TextSelection selection = const TextSelection.collapsed(offset: 0);
+  TextSelection? _pendingInsertion;
+
+  /// Text of the current recording session, shown in a separate preview.
+  String get livePreview => _joinText(sessionCommitted, partial);
 
   Isolate? _worker;
   ReceivePort? _messages;
@@ -138,8 +145,9 @@ class DictationController extends ChangeNotifier {
       return;
     }
     error = null;
+    sessionCommitted = '';
     partial = '';
-    _lastSessionCommitted = '';
+    _pendingInsertion = null;
     notifyListeners();
     if (_engine == nullptr || _engineLang != lang) {
       loading = true;
@@ -215,6 +223,7 @@ class DictationController extends ChangeNotifier {
       await _stopCompleter!.future;
       return;
     }
+    _captureInsertionPoint();
     _stopCompleter = Completer<void>();
     await _audioSub?.cancel();
     _audioSub = null;
@@ -229,7 +238,9 @@ class DictationController extends ChangeNotifier {
       // The worker did not answer in time; force a reset.
       recording = false;
       _cleanupWorker();
+      sessionCommitted = '';
       partial = '';
+      _pendingInsertion = null;
       notifyListeners();
     }
     _stopCompleter = null;
@@ -245,30 +256,34 @@ class DictationController extends ChangeNotifier {
         _readyCompleter = null;
       case 'state':
         AppLog.i('dictation', 'state sessionCommitted="${(msg[1] as String).replaceAll('\n', '\\n')}" partial="${(msg[2] as String).replaceAll('\n', '\\n')}"');
-        _applySessionCommitted(msg[1] as String);
+        sessionCommitted = msg[1] as String;
         partial = msg[2] as String;
         notifyListeners();
       case 'error':
         AppLog.e('engine', 'session error: ${msg[1]}');
         error = msg[1] as String;
         recording = false;
+        sessionCommitted = '';
+        partial = '';
+        _pendingInsertion = null;
         _stopCompleter?.complete();
         _cleanupWorker();
         notifyListeners();
       case 'done':
         final finalText = (msg[1] as String).trim();
-        _applySessionCommitted(finalText);
+        final wasShortcut = _viaShortcut;
+        sessionCommitted = '';
         partial = '';
         recording = false;
         _stopCompleter?.complete();
         _cleanupWorker();
-        AppLog.i('dictation', 'done finalText="${finalText.replaceAll('\n', '\\n')}" committed="${committed.replaceAll('\n', '\\n')}" viaShortcut=$_viaShortcut autoCopy=${store.settings.autoCopy}');
         if (finalText.isNotEmpty) {
+          _insertFinal(finalText);
           store.addHistory(finalText);
-          if (store.settings.autoCopy || _viaShortcut) {
-            _setClipboard(committed);
+          if (store.settings.autoCopy || wasShortcut) {
+            unawaited(_setClipboard(committed));
           }
-          if (_viaShortcut && Platform.isLinux) {
+          if (wasShortcut && Platform.isLinux) {
             Process.run('notify-send', [
               '-a',
               'دیکته',
@@ -279,6 +294,7 @@ class DictationController extends ChangeNotifier {
           _playSound('complete');
         }
         _viaShortcut = false;
+        AppLog.i('dictation', 'done finalText="${finalText.replaceAll('\n', '\\n')}" committed="${committed.replaceAll('\n', '\\n')}" viaShortcut=$wasShortcut autoCopy=${store.settings.autoCopy}');
         notifyListeners();
     }
   }
@@ -333,88 +349,92 @@ class DictationController extends ChangeNotifier {
     _commands = null;
   }
 
-  /// Merge newly finalized words of the current session into the box text.
-  void _applySessionCommitted(String sessionCommitted) {
-    final beforeCommitted = committed;
-    final beforeLast = _lastSessionCommitted;
-    if (sessionCommitted == _lastSessionCommitted) {
-      AppLog.i('dictation', 'applySessionCommitted: no change (same as last)');
-      return;
-    }
-    // If the new session text is already in the box, do not add it again.
-    if (sessionCommitted.isNotEmpty && committed.contains(sessionCommitted)) {
-      _lastSessionCommitted = sessionCommitted;
-      AppLog.i('dictation', 'applySessionCommitted branch=already-present last="${beforeLast.replaceAll('\n', '\\n')}" session="${sessionCommitted.replaceAll('\n', '\\n')}" committedBefore="${beforeCommitted.replaceAll('\n', '\\n')}" committedAfter="${committed.replaceAll('\n', '\\n')}"');
-      return;
-    }
+  /// Remember the cursor/selection from the text box.
+  void updateSelection(TextSelection sel) {
+    selection = sel;
+  }
 
-    String branch;
-    String newCommitted = committed;
-    if (_lastSessionCommitted.isEmpty) {
-      branch = 'first';
-      if (sessionCommitted.isNotEmpty) {
-        newCommitted = _joinText(newCommitted, sessionCommitted);
-      }
-    } else if (sessionCommitted.startsWith(_lastSessionCommitted)) {
-      branch = 'append';
-      final delta = sessionCommitted.substring(_lastSessionCommitted.length).trim();
-      if (delta.isNotEmpty && !newCommitted.trim().endsWith(delta)) {
-        newCommitted = _joinText(newCommitted, delta);
-      }
-    } else if (_lastSessionCommitted.startsWith(sessionCommitted)) {
-      branch = 'shrank';
-      // Remove the words that the engine dropped, if they are still at the end.
-      final dropped = _lastSessionCommitted.substring(sessionCommitted.length);
-      if (dropped.isNotEmpty && newCommitted.endsWith(dropped)) {
-        newCommitted = newCommitted.substring(0, newCommitted.length - dropped.length);
-        if (sessionCommitted.isNotEmpty) {
-          newCommitted = _joinText(newCommitted, sessionCommitted);
-        }
-      }
-    } else {
-      branch = 'replace';
-      // The engine revised the session text. Replace the old session text in the
-      // box instead of appending the whole new text (which would duplicate).
-      final idx = newCommitted.lastIndexOf(_lastSessionCommitted);
-      if (idx >= 0) {
-        newCommitted = newCommitted.substring(0, idx) +
-            sessionCommitted +
-            newCommitted.substring(idx + _lastSessionCommitted.length);
-      } else if (!newCommitted.contains(sessionCommitted)) {
-        newCommitted = _joinText(newCommitted, sessionCommitted);
-      }
+  /// Fix the insertion point at the moment the user stops recording.
+  void _captureInsertionPoint() {
+    final len = committed.length;
+    var base = selection.baseOffset;
+    var extent = selection.extentOffset;
+    if (!selection.isValid) {
+      base = len;
+      extent = len;
     }
+    base = base.clamp(0, len);
+    extent = extent.clamp(0, len);
+    final start = base < extent ? base : extent;
+    final end = base < extent ? extent : base;
+    _pendingInsertion = TextSelection(baseOffset: start, extentOffset: end);
+  }
 
-    _lastSessionCommitted = sessionCommitted;
-    if (newCommitted != committed) {
-      committed = newCommitted;
-    }
-    AppLog.i('dictation', 'applySessionCommitted branch=$branch last="${beforeLast.replaceAll('\n', '\\n')}" session="${sessionCommitted.replaceAll('\n', '\\n')}" committedBefore="${beforeCommitted.replaceAll('\n', '\\n')}" committedAfter="${committed.replaceAll('\n', '\\n')}"');
+  /// Insert finished dictation at the saved point, replacing any selection.
+  void _insertFinal(String insert) {
+    final len = committed.length;
+    final sel = _pendingInsertion ?? TextSelection.collapsed(offset: len);
+    final start = sel.start.clamp(0, len);
+    final end = sel.end.clamp(0, len);
+    final before = committed.substring(0, start);
+    final after = committed.substring(end);
+    final needsSpaceBefore = before.isNotEmpty &&
+        !RegExp(r'\s$').hasMatch(before) &&
+        !RegExp(r'^[\s.!?،؛,;:)\]}»]').hasMatch(insert);
+    final needsSpaceAfter = after.isNotEmpty &&
+        !RegExp(r'^\s').hasMatch(after) &&
+        !RegExp(r'[\s.!?،؛,;:(\[{«]$').hasMatch(insert);
+    final added = (needsSpaceBefore ? ' ' : '') +
+        insert +
+        (needsSpaceAfter ? ' ' : '');
+    committed = before + added + after;
+    selection = TextSelection.collapsed(offset: before.length + added.length);
+    _pendingInsertion = null;
   }
 
   /// The user typed in the text box, also allowed while recording.
   void editText(String value) {
-    var base = value;
-    // The live guess will arrive again from the engine, so drop it from the
-    // saved text now to avoid showing it twice.
-    final hadPartial = partial.isNotEmpty && base.endsWith(partial);
-    if (hadPartial) {
-      base = base.substring(0, base.length - partial.length);
+    if (committed == value) return;
+    final old = committed;
+    final pending = _pendingInsertion;
+    if (pending != null && old.length != value.length) {
+      final oldLen = old.length;
+      final newLen = value.length;
+      var prefix = 0;
+      final minLen = oldLen < newLen ? oldLen : newLen;
+      while (prefix < minLen &&
+          old.codeUnitAt(prefix) == value.codeUnitAt(prefix)) {
+        prefix++;
+      }
+      var suffix = 0;
+      while (suffix < oldLen - prefix && suffix < newLen - prefix &&
+          old.codeUnitAt(oldLen - 1 - suffix) ==
+              value.codeUnitAt(newLen - 1 - suffix)) {
+        suffix++;
+      }
+      final oldChangeEnd = oldLen - suffix;
+      final newChangeEnd = newLen - suffix;
+      int adjust(int o) {
+        if (o <= prefix) return o;
+        if (o >= oldChangeEnd) return o + (newLen - oldLen);
+        return newChangeEnd;
+      }
+      _pendingInsertion = TextSelection(
+        baseOffset: adjust(pending.start),
+        extentOffset: adjust(pending.end),
+      );
     }
-    AppLog.i('dictation', 'editText value="${value.replaceAll('\n', '\\n')}" partial="${partial.replaceAll('\n', '\\n')}" strippedPartial=$hadPartial base="${base.replaceAll('\n', '\\n')}" committedBefore="${committed.replaceAll('\n', '\\n')}"');
-    if (committed == base && partial.isEmpty) {
-      AppLog.i('dictation', 'editText: no-op (same)');
-      return;
-    }
-    committed = base;
-    partial = '';
+    committed = value;
     notifyListeners();
   }
 
   /// Clear the text box. Allowed while recording too.
   void clearText() {
     committed = '';
-    partial = '';
+    selection = const TextSelection.collapsed(offset: 0);
+    if (_pendingInsertion != null) {
+      _pendingInsertion = const TextSelection.collapsed(offset: 0);
+    }
     notifyListeners();
   }
 

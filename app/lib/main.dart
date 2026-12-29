@@ -14,7 +14,6 @@ import 'version.dart';
 import 'log.dart';
 import 'packs.dart';
 import 'store.dart';
-import 'text_controller.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -396,30 +395,10 @@ class DictateView extends StatefulWidget {
 }
 
 class _DictateViewState extends State<DictateView> {
-  final DictationEditingController _text = DictationEditingController();
+  final TextEditingController _text = TextEditingController();
   final FocusNode _fieldFocus = FocusNode();
   String _applied = '';
-
-  static final Map<ShortcutActivator, Intent> _rtlArrowShortcuts = {
-    SingleActivator(LogicalKeyboardKey.arrowLeft):
-        const ExtendSelectionByCharacterIntent(forward: true, collapseSelection: true),
-    SingleActivator(LogicalKeyboardKey.arrowRight):
-        const ExtendSelectionByCharacterIntent(forward: false, collapseSelection: true),
-    SingleActivator(LogicalKeyboardKey.arrowLeft, shift: true):
-        const ExtendSelectionByCharacterIntent(forward: true, collapseSelection: false),
-    SingleActivator(LogicalKeyboardKey.arrowRight, shift: true):
-        const ExtendSelectionByCharacterIntent(forward: false, collapseSelection: false),
-    SingleActivator(LogicalKeyboardKey.arrowLeft, control: true):
-        const ExtendSelectionToNextWordBoundaryIntent(forward: true, collapseSelection: true),
-    SingleActivator(LogicalKeyboardKey.arrowRight, control: true):
-        const ExtendSelectionToNextWordBoundaryIntent(forward: false, collapseSelection: true),
-    SingleActivator(LogicalKeyboardKey.arrowLeft, control: true, shift: true):
-        const ExtendSelectionToNextWordBoundaryOrCaretLocationIntent(forward: true),
-    SingleActivator(LogicalKeyboardKey.arrowRight, control: true, shift: true):
-        const ExtendSelectionToNextWordBoundaryOrCaretLocationIntent(forward: false),
-    SingleActivator(LogicalKeyboardKey.insert, shift: true):
-        const PasteTextIntent(SelectionChangedCause.keyboard),
-  };
+  bool _applying = false;
 
   DictationController get c => widget.controller;
 
@@ -427,12 +406,14 @@ class _DictateViewState extends State<DictateView> {
   void initState() {
     super.initState();
     c.addListener(_sync);
+    _text.addListener(_onTextValueChanged);
     _apply(force: true);
   }
 
   @override
   void dispose() {
     c.removeListener(_sync);
+    _text.removeListener(_onTextValueChanged);
     _fieldFocus.dispose();
     _text.dispose();
     super.dispose();
@@ -443,66 +424,46 @@ class _DictateViewState extends State<DictateView> {
     if (mounted) setState(() {});
   }
 
+  void _onTextValueChanged() {
+    if (_applying) return;
+    c.updateSelection(_text.selection);
+  }
+
   void _apply({bool force = false}) {
-    final desired = c.text;
-    final committedLen = c.recording ? c.committed.length : desired.length;
+    final desired = c.committed;
     if (force || desired != _applied) {
-      final old = _text.value;
-      final oldText = old.text;
-      final oldSel = old.selection;
-      TextSelection newSel;
-      if (force || oldText.isEmpty) {
-        newSel = TextSelection.collapsed(offset: desired.length);
-      } else {
-        // Keep the cursor/selection in place when recognition only changes the end.
-        var common = 0;
-        final minLen =
-            oldText.length < desired.length ? oldText.length : desired.length;
-        while (common < minLen &&
-            oldText.codeUnitAt(common) == desired.codeUnitAt(common)) {
-          common++;
-        }
-        int adjust(int o) {
-          if (o < 0) return o;
-          if (o > oldText.length) o = oldText.length;
-          if (o >= common) o += desired.length - oldText.length;
-          if (o < 0) o = 0;
-          if (o > desired.length) o = desired.length;
-          return o;
-        }
-        if (oldSel.isValid) {
-          newSel = TextSelection(
-            baseOffset: adjust(oldSel.baseOffset),
-            extentOffset: adjust(oldSel.extentOffset),
-          );
-        } else {
-          newSel = TextSelection.collapsed(offset: desired.length);
-        }
+      var sel = c.selection;
+      if (!sel.isValid) {
+        sel = TextSelection.collapsed(offset: desired.length);
       }
-      _text.value = TextEditingValue(
-        text: desired,
-        selection: newSel,
+      sel = TextSelection(
+        baseOffset: sel.baseOffset.clamp(0, desired.length),
+        extentOffset: sel.extentOffset.clamp(0, desired.length),
       );
+      _applying = true;
+      try {
+        _text.value = TextEditingValue(text: desired, selection: sel);
+      } finally {
+        _applying = false;
+      }
       _applied = desired;
-    }
-    if (_text.committedLength != committedLen) {
-      _text.committedLength = committedLen;
     }
   }
 
   void _clear() {
     _applied = '';
+    _applying = true;
+    try {
+      _text.clear();
+    } finally {
+      _applying = false;
+    }
     c.clearText();
-    _text.clear();
   }
 
   void _onEdited(String value) {
     _applied = value;
-    if (value.isEmpty) {
-      c.clearText();
-    } else {
-      c.editText(value);
-    }
+    c.editText(value);
   }
 
   @override
@@ -540,7 +501,7 @@ class _DictateViewState extends State<DictateView> {
             ),
             const SizedBox(height: 10),
             Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 _MicButton(
                   size: s.micSize,
@@ -550,13 +511,18 @@ class _DictateViewState extends State<DictateView> {
                   onTap: () => c.recording ? c.stop() : c.start(),
                 ),
                 const SizedBox(width: 14),
-                Flexible(
+                Expanded(
                   child: Text(status,
+                      textAlign: TextAlign.right,
                       style: const TextStyle(
                           color: Color(0xFF9AA7B5), fontSize: 14)),
                 ),
               ],
             ),
+            if (c.recording || c.livePreview.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              _LivePreviewCard(controller: c),
+            ],
             if (c.error != null) ...[
               const SizedBox(height: 18),
               _ErrorCard(text: c.error!),
@@ -624,11 +590,9 @@ class _DictateViewState extends State<DictateView> {
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(color: const Color(0xFF1F2833)),
                       ),
-                      child: Shortcuts(
-                        shortcuts: _rtlArrowShortcuts,
-                        child: TextField(
-                          focusNode: _fieldFocus,
-                          controller: _text,
+                      child: TextField(
+                        focusNode: _fieldFocus,
+                        controller: _text,
                         onChanged: _onEdited,
                         maxLines: null,
                         minLines: 5,
@@ -649,7 +613,6 @@ class _DictateViewState extends State<DictateView> {
                           isDense: true,
                           contentPadding: EdgeInsets.zero,
                         ),
-                      ),
                       ),
                     ),
                     const SizedBox(height: 10),
@@ -718,6 +681,75 @@ class _Dot extends StatelessWidget {
         height: 8,
         decoration: BoxDecoration(color: color, shape: BoxShape.circle),
       );
+}
+
+class _LivePreviewCard extends StatelessWidget {
+  final DictationController controller;
+  const _LivePreviewCard({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final s = c.store.settings;
+    final live = c.livePreview;
+    final partial = c.partial;
+    final finalLen = partial.isEmpty
+        ? live.length
+        : (live.length - partial.length).clamp(0, live.length);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                _Dot(
+                  color: c.recording
+                      ? const Color(0xFFF2B45C)
+                      : const Color(0xFF8C99A8),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  c.recording ? 'در حال ضبط' : 'در حال پردازش',
+                  style: const TextStyle(
+                      fontSize: 12, color: Color(0xFF8C99A8)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (live.isEmpty)
+              const Text(
+                'در حال شنیدن…',
+                style: TextStyle(color: Color(0xFF5B6775), fontSize: 14),
+              )
+            else
+              Text.rich(
+                TextSpan(
+                  children: [
+                    if (finalLen > 0)
+                      TextSpan(text: live.substring(0, finalLen)),
+                    if (finalLen < live.length)
+                      TextSpan(
+                        text: live.substring(finalLen),
+                        style: const TextStyle(color: Color(0xFFF2B45C)),
+                      ),
+                  ],
+                ),
+                textDirection: TextDirection.rtl,
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  fontSize: s.fontSize,
+                  height: s.lineHeight,
+                  color: const Color(0xFFE9F0F7),
+                  fontFamily: 'Vazirmatn',
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _MicButton extends StatelessWidget {

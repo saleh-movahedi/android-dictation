@@ -54,6 +54,10 @@ class DictationImeService : InputMethodService() {
     private var spaceKey: Button? = null
     private var clipboardPanel: LinearLayout? = null
     private var clipHistButton: ImageButton? = null
+    private var fullContent: LinearLayout? = null
+    private var miniBar: LinearLayout? = null
+    private var miniMicButton: ImageButton? = null
+    private var minimized = false
     private var backspaceButton: Button? = null
     private var enterButton: Button? = null
     private var clipboardItemsContainer: LinearLayout? = null
@@ -202,10 +206,14 @@ class DictationImeService : InputMethodService() {
         seedClipHistory()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
             setBackgroundColor(Color.parseColor("#0C1015"))
             setPadding(dp(8), dp(6), dp(8), dp(8))
         }
+        val full = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        fullContent = full
 
         // Top bar: title, open app, hide keyboard.
         val top = LinearLayout(this).apply {
@@ -217,15 +225,18 @@ class DictationImeService : InputMethodService() {
         val openApp = smallButton("برنامه", Color.parseColor("#151B24"), Color.parseColor("#9AA7B5"))
         openApp.setOnClickListener { openAppForMic() }
         top.addView(openApp)
+        val minimize = smallButton("کوچک", Color.parseColor("#151B24"), Color.parseColor("#9AA7B5"))
+        minimize.setOnClickListener { setMinimized(true) }
+        top.addView(minimize)
         val close = smallButton("بستن", Color.parseColor("#151B24"), Color.parseColor("#9AA7B5"))
         close.setOnClickListener { requestHideSelf(0) }
         top.addView(close)
-        root.addView(top)
+        full.addView(top)
 
-        // Tool row: mic (right) + clipboard history button.
+        // Tool row: mic and clipboard history button on the physical right side.
         val toolRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            gravity = Gravity.CENTER_VERTICAL or Gravity.RIGHT
         }
         micButton = ImageButton(this).apply {
             setImageResource(R.drawable.ic_mic)
@@ -236,7 +247,6 @@ class DictationImeService : InputMethodService() {
             }
             setOnClickListener { onMicClick() }
         }
-        toolRow.addView(micButton)
         clipHistButton = ImageButton(this).apply {
             setImageResource(R.drawable.ic_clipboard)
             background = rounded(Color.parseColor("#151B24"), 10)
@@ -248,7 +258,8 @@ class DictationImeService : InputMethodService() {
             setOnClickListener { toggleClipboardPanel() }
         }
         toolRow.addView(clipHistButton)
-        root.addView(toolRow, LinearLayout.LayoutParams(
+        toolRow.addView(micButton)
+        full.addView(toolRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(6) })
 
@@ -280,7 +291,7 @@ class DictationImeService : InputMethodService() {
         clipboardPanel!!.addView(scroll, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(150)
         ))
-        root.addView(clipboardPanel, LinearLayout.LayoutParams(
+        full.addView(clipboardPanel, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(4); bottomMargin = dp(4) })
 
@@ -294,7 +305,7 @@ class DictationImeService : InputMethodService() {
             setPadding(dp(10), dp(6), dp(10), dp(6))
             text = "برای دیکته روی میکروفون بزنید"
         }
-        root.addView(previewView, LinearLayout.LayoutParams(
+        full.addView(previewView, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(50)
         ).apply { topMargin = dp(6); bottomMargin = dp(6) })
 
@@ -302,9 +313,9 @@ class DictationImeService : InputMethodService() {
         symbolsContainer1 = buildSymbolsContainer(symbolsPage1())
         symbolsContainer2 = buildSymbolsContainer(symbolsPage2())
         numbersContainer = buildNumbersContainer()
-        root.addView(symbolsContainer1)
-        root.addView(symbolsContainer2)
-        root.addView(numbersContainer)
+        full.addView(symbolsContainer1)
+        full.addView(symbolsContainer2)
+        full.addView(numbersContainer)
         symbolsContainer2!!.visibility = View.GONE
         numbersContainer!!.visibility = View.GONE
 
@@ -392,14 +403,41 @@ class DictationImeService : InputMethodService() {
         }
         rightCol.addView(enter)
         bottomRow.addView(rightCol)
-        root.addView(bottomRow, LinearLayout.LayoutParams(
+        full.addView(bottomRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(6) })
 
         statusView = label("", 10, Color.parseColor("#8C99A8")).apply {
             gravity = Gravity.CENTER_HORIZONTAL
         }
-        root.addView(statusView, LinearLayout.LayoutParams(
+        full.addView(statusView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        root.addView(full)
+
+        // Compact bar shown when the keyboard is minimized. The IME stays
+        // bound to the text field, so speech still commits to the other app.
+        miniBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.RIGHT
+            visibility = View.GONE
+        }
+        miniBar!!.addView(label("دیکته", 14, Color.parseColor("#E9F0F7"), true),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val expand = smallButton("باز کردن", Color.parseColor("#151B24"), Color.parseColor("#9AA7B5"))
+        expand.setOnClickListener { setMinimized(false) }
+        miniBar!!.addView(expand)
+        miniMicButton = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_mic)
+            background = rounded(Color.parseColor("#2DD4A7"), 14)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(dp(96), dp(44)).apply {
+                marginStart = dp(4); marginEnd = dp(4)
+            }
+            setOnClickListener { onMicClick() }
+        }
+        miniBar!!.addView(miniMicButton)
+        root.addView(miniBar, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ))
 
@@ -456,6 +494,13 @@ class DictationImeService : InputMethodService() {
             container.addView(r)
         }
         return container
+    }
+
+    private fun setMinimized(value: Boolean) {
+        minimized = value
+        fullContent?.visibility = if (value) View.GONE else View.VISIBLE
+        miniBar?.visibility = if (value) View.VISIBLE else View.GONE
+        updateKeypadVisibility()
     }
 
     private fun toggleClipboardPanel() {
@@ -988,18 +1033,20 @@ class DictationImeService : InputMethodService() {
     private fun updateUi(status: String?, preview: String?) {
         refreshSuggestion()
         statusView?.text = status ?: statusText()
-        micButton?.apply {
-            if (recording.get()) {
-                setImageResource(R.drawable.ic_stop)
-                background = rounded(Color.parseColor("#E11D48"), 14)
-                isEnabled = true
-            } else {
-                setImageResource(R.drawable.ic_mic)
-                background = rounded(
-                    if (busy) Color.parseColor("#334155") else Color.parseColor("#2DD4A7"),
-                    14
-                )
-                isEnabled = !busy
+        listOf(micButton, miniMicButton).forEach { btn ->
+            btn?.apply {
+                if (recording.get()) {
+                    setImageResource(R.drawable.ic_stop)
+                    background = rounded(Color.parseColor("#E11D48"), 14)
+                    isEnabled = true
+                } else {
+                    setImageResource(R.drawable.ic_mic)
+                    background = rounded(
+                        if (busy) Color.parseColor("#334155") else Color.parseColor("#2DD4A7"),
+                        14
+                    )
+                    isEnabled = !busy
+                }
             }
         }
         // Keep every key active while recording. Only the short processing

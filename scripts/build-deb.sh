@@ -55,10 +55,24 @@ Description: Offline speech-to-text dictation (Persian first)
  included.
 EOF
 
+cat > "$stage/DEBIAN/postinst" <<'EOF'
+#!/bin/sh
+set -e
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q /usr/share/applications || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+fi
+exit 0
+EOF
+chmod 0755 "$stage/DEBIAN/postinst"
+
 mkdir -p "$root/build"
 find "$stage" -type d -exec chmod 0755 {} +
 find "$stage" -type f -exec chmod 0644 {} +
-chmod 0755 "$stage/opt/system-dictation/system_dictation" "$stage/opt/system-dictation/dictate"
+chmod 0755 "$stage/opt/system-dictation/system_dictation" "$stage/opt/system-dictation/dictate" \
+    "$stage/DEBIAN/postinst"
 dpkg-deb --root-owner-group --build "$stage" "$deb"
 echo "built: $deb"
 dpkg-deb -I "$deb" | sed -n '1,20p'
