@@ -356,7 +356,7 @@ class DictationImeService : InputMethodService() {
         backspace.setOnTouchListener { v, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    key { deleteBackspace(it) }
+                    editKey { deleteBackspace(it) }
                     startBackspaceRepeat()
                     true
                 }
@@ -385,7 +385,7 @@ class DictationImeService : InputMethodService() {
             }
         }
         enter.setOnClickListener {
-            key { it.commitText("\n", 1) }
+            editKey { it.commitText("\n", 1) }
         }
         keyButtons.add(enter)
         rightCol.addView(enter)
@@ -662,7 +662,7 @@ class DictationImeService : InputMethodService() {
         var delay = 320L
         val runnable = object : Runnable {
             override fun run() {
-                key { deleteBackspace(it) }
+                editKey { deleteBackspace(it) }
                 delay = (delay * 0.7).toLong().coerceAtLeast(25L)
                 backspaceRepeat = this
                 main.postDelayed(this, delay)
@@ -679,6 +679,14 @@ class DictationImeService : InputMethodService() {
 
     private fun key(action: (InputConnection) -> Unit) {
         if (recording.get() || busy) return
+        val ic = currentInputConnection ?: return
+        action(ic)
+    }
+
+    /// Like key(), but allowed while recording, so the user can edit text
+    /// already in the field (backspace / enter) during dictation.
+    private fun editKey(action: (InputConnection) -> Unit) {
+        if (busy) return
         val ic = currentInputConnection ?: return
         action(ic)
     }
