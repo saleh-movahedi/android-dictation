@@ -153,6 +153,11 @@ class AppStore {
     saveHistory();
   }
 
+  void removeHistory(HistoryItem item) {
+    history.remove(item);
+    saveHistory();
+  }
+
   void clearHistory() {
     history.clear();
     saveHistory();

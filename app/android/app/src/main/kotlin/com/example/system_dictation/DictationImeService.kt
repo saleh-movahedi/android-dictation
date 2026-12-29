@@ -17,9 +17,6 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
@@ -56,7 +53,10 @@ class DictationImeService : InputMethodService() {
     private var clipHistButton: ImageButton? = null
     private var fullContent: LinearLayout? = null
     private var miniBar: LinearLayout? = null
+    private var miniPreviewView: TextView? = null
     private var miniMicButton: ImageButton? = null
+    private var miniBackspaceButton: Button? = null
+    private var miniEnterButton: Button? = null
     private var minimized = false
     private var backspaceButton: Button? = null
     private var enterButton: Button? = null
@@ -417,26 +417,93 @@ class DictationImeService : InputMethodService() {
 
         // Compact bar shown when the keyboard is minimized. The IME stays
         // bound to the text field, so speech still commits to the other app.
+        // It has its own processing box, backspace and newline keys.
         miniBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL or Gravity.RIGHT
+            orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        miniBar!!.addView(label("دیکته", 14, Color.parseColor("#E9F0F7"), true),
+        miniPreviewView = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Color.parseColor("#5B6775"))
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            textDirection = View.TEXT_DIRECTION_RTL
+            background = rounded(Color.parseColor("#151B24"), 12)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            text = "برای دیکته روی میکروفون بزنید"
+        }
+        miniBar!!.addView(miniPreviewView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(38)
+        ).apply { bottomMargin = dp(4) })
+        val miniRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.RIGHT
+        }
+        miniRow.addView(label("دیکته", 13, Color.parseColor("#E9F0F7"), true),
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         val expand = smallButton("باز کردن", Color.parseColor("#151B24"), Color.parseColor("#9AA7B5"))
         expand.setOnClickListener { setMinimized(false) }
-        miniBar!!.addView(expand)
+        miniRow.addView(expand)
+        miniBackspaceButton = Button(this).apply {
+            text = ""
+            isAllCaps = false
+            background = rounded(Color.parseColor("#2DD4A7"), 10)
+            setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_backspace, 0, 0, 0)
+            compoundDrawableTintList = ColorStateList.valueOf(Color.parseColor("#06121C"))
+            compoundDrawablePadding = dp(0)
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
+                marginStart = dp(4); marginEnd = dp(4)
+            }
+        }
+        miniBackspaceButton!!.setOnTouchListener { v, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    editKey { deleteBackspace(it) }
+                    startBackspaceRepeat()
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    stopBackspaceRepeat()
+                    v.performClick()
+                    true
+                }
+                else -> false
+            }
+        }
+        miniRow.addView(miniBackspaceButton)
+        miniEnterButton = Button(this).apply {
+            text = ""
+            isAllCaps = false
+            background = rounded(Color.parseColor("#2DD4A7"), 10)
+            setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_enter, 0, 0, 0)
+            compoundDrawableTintList = ColorStateList.valueOf(Color.parseColor("#06121C"))
+            compoundDrawablePadding = dp(0)
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
+                marginStart = dp(4); marginEnd = dp(4)
+            }
+        }
+        miniEnterButton!!.setOnClickListener {
+            editKey { it.commitText("\n", 1) }
+        }
+        miniRow.addView(miniEnterButton)
         miniMicButton = ImageButton(this).apply {
             setImageResource(R.drawable.ic_mic)
             background = rounded(Color.parseColor("#2DD4A7"), 14)
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            layoutParams = LinearLayout.LayoutParams(dp(96), dp(44)).apply {
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            layoutParams = LinearLayout.LayoutParams(dp(80), dp(44)).apply {
                 marginStart = dp(4); marginEnd = dp(4)
             }
             setOnClickListener { onMicClick() }
         }
-        miniBar!!.addView(miniMicButton)
+        miniRow.addView(miniMicButton)
+        miniBar!!.addView(miniRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
         root.addView(miniBar, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ))
@@ -927,7 +994,7 @@ class DictationImeService : InputMethodService() {
         if (!recording.get()) return
         busy = true
         if (!commit) cancelRequested.set(true)
-        updateUi("در حال پردازش…", joinText(sessionCommitted, sessionPartial))
+        updateUi("در حال پردازش…", sessionPartial)
         recording.set(false)
         try {
             audioRecord?.stop()
@@ -942,16 +1009,11 @@ class DictationImeService : InputMethodService() {
         return " "
     }
 
-    private fun joinText(committed: String, partial: String): String {
-        if (partial.isEmpty()) return committed
-        if (committed.isEmpty()) return partial
-        return "$committed $partial"
-    }
-
     private fun showLive(committed: String, partial: String) {
-        val text = joinText(committed, partial)
-        updateUi(null, text)
+        // Finalized words go to the destination field; the preview box only
+        // shows the text that is still being processed (in yellow).
         commitFinalized(committed)
+        updateUi(null, partial)
     }
 
     private fun commitFinalized(committed: String) {
@@ -998,6 +1060,8 @@ class DictationImeService : InputMethodService() {
         }
         fieldPrefix = ""
         committedInField = ""
+        sessionCommitted = ""
+        sessionPartial = ""
         lastComposingLen = 0
         lastComposingText = null
         updateUi("متن نوشته شد", "")
@@ -1053,32 +1117,30 @@ class DictationImeService : InputMethodService() {
         // step disables them.
         val enabled = !busy
         keyButtons.forEach { it.isEnabled = enabled; it.alpha = if (enabled) 1f else 0.4f }
-        listOf(backspaceButton, enterButton).forEach {
+        listOf(backspaceButton, enterButton, miniBackspaceButton, miniEnterButton).forEach {
             it?.isEnabled = enabled
             it?.alpha = if (enabled) 1f else 0.4f
         }
         if (preview != null) {
-            if (preview.isEmpty() || (!recording.get() && !busy)) {
-                previewView?.text = "برای دیکته روی میکروفون بزنید"
-                previewView?.setTextColor(Color.parseColor("#5B6775"))
-            } else {
-                val committedLen = if (sessionPartial.isEmpty()) {
-                    preview.length
-                } else {
-                    (preview.length - sessionPartial.length - 1).coerceAtLeast(0)
-                }
-                val sp = SpannableStringBuilder(preview)
-                if (committedLen < preview.length) {
-                    sp.setSpan(
-                        ForegroundColorSpan(Color.parseColor("#F2B45C")),
-                        committedLen,
-                        preview.length,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                    )
-                }
-                previewView?.setTextColor(Color.parseColor("#E9F0F7"))
-                previewView?.text = sp
+            renderPreview(previewView, preview)
+            renderPreview(miniPreviewView, preview)
+        }
+    }
+
+    /// Show processing text in yellow; an empty box shows a short hint.
+    private fun renderPreview(view: TextView?, text: String) {
+        if (view == null) return
+        val t = text.trim()
+        if (t.isEmpty()) {
+            view.text = when {
+                recording.get() -> "در حال شنیدن…"
+                busy -> "در حال پردازش…"
+                else -> "برای دیکته روی میکروفون بزنید"
             }
+            view.setTextColor(Color.parseColor("#5B6775"))
+        } else {
+            view.text = t
+            view.setTextColor(Color.parseColor("#F2B45C"))
         }
     }
 

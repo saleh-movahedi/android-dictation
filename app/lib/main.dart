@@ -246,7 +246,10 @@ class _HomePageState extends State<HomePage> {
               controller: controller,
               onOpenModels: () => setState(() => _index = 1)),
           ModelsView(controller: controller),
-          HistoryView(controller: controller),
+          HistoryView(
+            controller: controller,
+            onEdit: () => setState(() => _index = 0),
+          ),
           SettingsView(controller: controller),
         ];
         final narrow = MediaQuery.sizeOf(context).width < 680;
@@ -407,6 +410,7 @@ class _DictateViewState extends State<DictateView> {
     super.initState();
     c.addListener(_sync);
     _text.addListener(_onTextValueChanged);
+    _fieldFocus.onKeyEvent = _handleArrowKey;
     _apply(force: true);
   }
 
@@ -466,6 +470,107 @@ class _DictateViewState extends State<DictateView> {
     c.editText(value);
   }
 
+  /// Arrow keys in the RTL box must move the cursor in the visual direction.
+  KeyEventResult _handleArrowKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.arrowLeft &&
+        key != LogicalKeyboardKey.arrowRight) {
+      return KeyEventResult.ignored;
+    }
+    // In RTL, visual left is forward in the logical text order.
+    final forward = key == LogicalKeyboardKey.arrowLeft;
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+    final word = HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isMetaPressed;
+    _moveSelection(forward: forward, shift: shift, byWord: word);
+    return KeyEventResult.handled;
+  }
+
+  void _moveSelection({
+    required bool forward,
+    required bool shift,
+    required bool byWord,
+  }) {
+    final value = _text.value;
+    final text = value.text;
+    final len = text.length;
+    var sel = value.selection;
+    if (!sel.isValid) sel = TextSelection.collapsed(offset: len);
+    final base = sel.baseOffset.clamp(0, len);
+    final extent = sel.extentOffset.clamp(0, len);
+    if (!shift && !sel.isCollapsed) {
+      // Collapse to the visual edge in the pressed direction.
+      _setFieldSelection(
+          TextSelection.collapsed(offset: forward ? sel.end : sel.start));
+      return;
+    }
+    final from = shift ? extent : base;
+    final next = byWord
+        ? _wordBoundary(text, from, forward)
+        : _charStep(text, from, forward);
+    _setFieldSelection(shift
+        ? TextSelection(baseOffset: base, extentOffset: next)
+        : TextSelection.collapsed(offset: next));
+  }
+
+  int _charStep(String text, int offset, bool forward) {
+    if (forward) {
+      if (offset >= text.length) return text.length;
+      final first = text.codeUnitAt(offset);
+      if (first >= 0xD800 && first <= 0xDBFF && offset + 1 < text.length) {
+        final second = text.codeUnitAt(offset + 1);
+        if (second >= 0xDC00 && second <= 0xDFFF) return offset + 2;
+      }
+      return offset + 1;
+    }
+    if (offset <= 0) return 0;
+    if (offset >= 2) {
+      final second = text.codeUnitAt(offset - 1);
+      final first = text.codeUnitAt(offset - 2);
+      if (first >= 0xD800 && first <= 0xDBFF && second >= 0xDC00 && second <= 0xDFFF) {
+        return offset - 2;
+      }
+    }
+    return offset - 1;
+  }
+
+  bool _isSpace(int unit) {
+    if (unit == 32 || unit == 9 || unit == 10 || unit == 13 || unit == 0xA0) {
+      return true;
+    }
+    return RegExp(r'\s').hasMatch(String.fromCharCode(unit));
+  }
+
+  int _wordBoundary(String text, int offset, bool forward) {
+    final len = text.length;
+    var i = offset;
+    if (forward) {
+      while (i < len && _isSpace(text.codeUnitAt(i))) {
+        i++;
+      }
+      while (i < len && !_isSpace(text.codeUnitAt(i))) {
+        i++;
+      }
+      return i;
+    }
+    while (i > 0 && _isSpace(text.codeUnitAt(i - 1))) {
+      i--;
+    }
+    while (i > 0 && !_isSpace(text.codeUnitAt(i - 1))) {
+      i--;
+    }
+    return i;
+  }
+
+  void _setFieldSelection(TextSelection sel) {
+    final value = _text.value;
+    if (!value.selection.isValid) return;
+    _text.value = value.copyWith(selection: sel, composing: TextRange.empty);
+  }
+
   @override
   Widget build(BuildContext context) {
     final busy = c.loading || c.preparing;
@@ -476,10 +581,11 @@ class _DictateViewState extends State<DictateView> {
         : busy
             ? 'در حال آماده‌سازی مدل…'
             : 'برای شروع دیکته روی دکمه بزنید';
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 760),
-        child: ListView(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final boxMinHeight =
+            (constraints.maxHeight - 390).clamp(190.0, 1400.0);
+        return ListView(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
           children: [
             Row(
@@ -582,7 +688,7 @@ class _DictateViewState extends State<DictateView> {
                     const SizedBox(height: 4),
                     Container(
                       width: double.infinity,
-                      constraints: const BoxConstraints(minHeight: 190),
+                      constraints: BoxConstraints(minHeight: boxMinHeight),
                       padding: EdgeInsets.fromLTRB(
                           s.boxPadding, s.boxPadding, s.boxPadding, s.boxPadding),
                       decoration: BoxDecoration(
@@ -665,8 +771,8 @@ class _DictateViewState extends State<DictateView> {
               ],
             ),
           ],
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -692,10 +798,6 @@ class _LivePreviewCard extends StatelessWidget {
     final c = controller;
     final s = c.store.settings;
     final live = c.livePreview;
-    final partial = c.partial;
-    final finalLen = partial.isEmpty
-        ? live.length
-        : (live.length - partial.length).clamp(0, live.length);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -705,15 +807,14 @@ class _LivePreviewCard extends StatelessWidget {
             Row(
               children: [
                 _Dot(
-                  color: c.recording
+                  color: live.isNotEmpty
                       ? const Color(0xFFF2B45C)
                       : const Color(0xFF8C99A8),
                 ),
                 const SizedBox(width: 6),
-                Text(
-                  c.recording ? 'در حال ضبط' : 'در حال پردازش',
-                  style: const TextStyle(
-                      fontSize: 12, color: Color(0xFF8C99A8)),
+                const Text(
+                  'در حال پردازش',
+                  style: TextStyle(fontSize: 12, color: Color(0xFF8C99A8)),
                 ),
               ],
             ),
@@ -724,24 +825,14 @@ class _LivePreviewCard extends StatelessWidget {
                 style: TextStyle(color: Color(0xFF5B6775), fontSize: 14),
               )
             else
-              Text.rich(
-                TextSpan(
-                  children: [
-                    if (finalLen > 0)
-                      TextSpan(text: live.substring(0, finalLen)),
-                    if (finalLen < live.length)
-                      TextSpan(
-                        text: live.substring(finalLen),
-                        style: const TextStyle(color: Color(0xFFF2B45C)),
-                      ),
-                  ],
-                ),
+              Text(
+                live,
                 textDirection: TextDirection.rtl,
                 textAlign: TextAlign.right,
                 style: TextStyle(
                   fontSize: s.fontSize,
                   height: s.lineHeight,
-                  color: const Color(0xFFE9F0F7),
+                  color: const Color(0xFFF2B45C),
                   fontFamily: 'Vazirmatn',
                 ),
               ),
@@ -1090,7 +1181,9 @@ class _PackTile extends StatelessWidget {
 
 class HistoryView extends StatelessWidget {
   final DictationController controller;
-  const HistoryView({super.key, required this.controller});
+  final VoidCallback onEdit;
+  const HistoryView(
+      {super.key, required this.controller, required this.onEdit});
 
   @override
   Widget build(BuildContext context) {
@@ -1152,6 +1245,20 @@ class HistoryView extends StatelessWidget {
                       Clipboard.setData(ClipboardData(text: item.text));
                       _toast(context, 'متن کپی شد');
                     },
+                  ),
+                  IconButton(
+                    tooltip: 'ویرایش',
+                    icon: const Icon(Icons.edit_outlined, size: 20),
+                    onPressed: () {
+                      store.removeHistory(item);
+                      controller.loadText(item.text);
+                      onEdit();
+                    },
+                  ),
+                  IconButton(
+                    tooltip: 'حذف',
+                    icon: const Icon(Icons.delete_outline, size: 20),
+                    onPressed: () => controller.removeHistoryItem(item),
                   ),
                 ],
               ),

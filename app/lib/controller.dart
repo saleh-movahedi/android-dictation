@@ -49,8 +49,12 @@ class DictationController extends ChangeNotifier {
   TextSelection selection = const TextSelection.collapsed(offset: 0);
   TextSelection? _pendingInsertion;
 
-  /// Text of the current recording session, shown in a separate preview.
-  String get livePreview => _joinText(sessionCommitted, partial);
+  /// Unfinished (processing) text of the current session, shown in yellow in
+  /// the preview area. Final text goes into [committed] directly.
+  String get livePreview => partial;
+
+  /// Final text of the current session already moved into [committed].
+  String _insertedFromSession = '';
 
   Isolate? _worker;
   ReceivePort? _messages;
@@ -147,6 +151,7 @@ class DictationController extends ChangeNotifier {
     error = null;
     sessionCommitted = '';
     partial = '';
+    _insertedFromSession = '';
     _pendingInsertion = null;
     notifyListeners();
     if (_engine == nullptr || _engineLang != lang) {
@@ -240,6 +245,7 @@ class DictationController extends ChangeNotifier {
       _cleanupWorker();
       sessionCommitted = '';
       partial = '';
+      _insertedFromSession = '';
       _pendingInsertion = null;
       notifyListeners();
     }
@@ -258,6 +264,11 @@ class DictationController extends ChangeNotifier {
         AppLog.i('dictation', 'state sessionCommitted="${(msg[1] as String).replaceAll('\n', '\\n')}" partial="${(msg[2] as String).replaceAll('\n', '\\n')}"');
         sessionCommitted = msg[1] as String;
         partial = msg[2] as String;
+        // While recording, finalized text goes into the text box at once and
+        // leaves the preview area. After stop it waits for the saved cursor.
+        if (recording && _stopCompleter == null) {
+          _streamCommitted();
+        }
         notifyListeners();
       case 'error':
         AppLog.e('engine', 'session error: ${msg[1]}');
@@ -265,6 +276,7 @@ class DictationController extends ChangeNotifier {
         recording = false;
         sessionCommitted = '';
         partial = '';
+        _insertedFromSession = '';
         _pendingInsertion = null;
         _stopCompleter?.complete();
         _cleanupWorker();
@@ -277,8 +289,20 @@ class DictationController extends ChangeNotifier {
         recording = false;
         _stopCompleter?.complete();
         _cleanupWorker();
+        final streamed = _insertedFromSession.trim();
+        _insertedFromSession = '';
         if (finalText.isNotEmpty) {
-          _insertFinal(finalText);
+          var remaining = finalText;
+          if (streamed.isNotEmpty &&
+              committed.contains(streamed) &&
+              finalText.startsWith(streamed)) {
+            remaining = finalText.substring(streamed.length).trim();
+          }
+          if (remaining.isNotEmpty) {
+            _insertFinal(remaining);
+          } else {
+            _pendingInsertion = null;
+          }
           store.addHistory(finalText);
           if (store.settings.autoCopy || wasShortcut) {
             unawaited(_setClipboard(committed));
@@ -292,6 +316,8 @@ class DictationController extends ChangeNotifier {
             ]).catchError((_) => ProcessResult(0, 0, '', ''));
           }
           _playSound('complete');
+        } else {
+          _pendingInsertion = null;
         }
         _viaShortcut = false;
         AppLog.i('dictation', 'done finalText="${finalText.replaceAll('\n', '\\n')}" committed="${committed.replaceAll('\n', '\\n')}" viaShortcut=$wasShortcut autoCopy=${store.settings.autoCopy}');
@@ -370,12 +396,19 @@ class DictationController extends ChangeNotifier {
     _pendingInsertion = TextSelection(baseOffset: start, extentOffset: end);
   }
 
-  /// Insert finished dictation at the saved point, replacing any selection.
+  /// Insert finished dictation at the saved stop point, replacing any selection.
   void _insertFinal(String insert) {
+    _insertAtSelection(insert, at: _pendingInsertion);
+    _pendingInsertion = null;
+  }
+
+  /// Insert [insert] at [at] (or at the current cursor) with clean spacing.
+  void _insertAtSelection(String insert, {TextSelection? at}) {
     final len = committed.length;
-    final sel = _pendingInsertion ?? TextSelection.collapsed(offset: len);
-    final start = sel.start.clamp(0, len);
-    final end = sel.end.clamp(0, len);
+    final sel = at ?? selection;
+    final valid = sel.isValid ? sel : TextSelection.collapsed(offset: len);
+    final start = valid.start.clamp(0, len);
+    final end = valid.end.clamp(0, len);
     final before = committed.substring(0, start);
     final after = committed.substring(end);
     final needsSpaceBefore = before.isNotEmpty &&
@@ -389,7 +422,30 @@ class DictationController extends ChangeNotifier {
         (needsSpaceAfter ? ' ' : '');
     committed = before + added + after;
     selection = TextSelection.collapsed(offset: before.length + added.length);
+  }
+
+  /// Move words of the live session into the text box as soon as they become
+  /// final, so the preview area only holds processing text.
+  void _streamCommitted() {
+    final next = sessionCommitted;
+    if (next.isEmpty || !next.startsWith(_insertedFromSession)) return;
+    final delta = next.substring(_insertedFromSession.length);
+    _insertedFromSession = next;
+    if (delta.trim().isEmpty) return;
+    _insertAtSelection(delta);
+  }
+
+  /// Put text from the history into the editor.
+  void loadText(String text) {
+    committed = text;
+    selection = TextSelection.collapsed(offset: text.length);
     _pendingInsertion = null;
+    notifyListeners();
+  }
+
+  void removeHistoryItem(HistoryItem item) {
+    store.removeHistory(item);
+    notifyListeners();
   }
 
   /// The user typed in the text box, also allowed while recording.
@@ -455,17 +511,6 @@ class DictationController extends ChangeNotifier {
   }
 }
 
-String _joinText(String base, String add) {
-  if (add.isEmpty) return base;
-  if (base.isEmpty) return add;
-  final last = base[base.length - 1];
-  final first = add[0];
-  if (RegExp(r'\s').hasMatch(last) || RegExp(r'\s').hasMatch(first)) {
-    return '$base$add';
-  }
-  if (RegExp(r'[.!?،؛,;:]').hasMatch(first)) return '$base$add';
-  return '$base $add';
-}
 
 /// Runs the microphone session in its own isolate so the UI stays responsive.
 Future<void> _liveWorker(List<Object> args) async {
