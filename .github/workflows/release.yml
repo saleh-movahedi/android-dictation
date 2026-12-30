@@ -93,11 +93,14 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/debug-info
 
+      - name: Rename APK
+        run: mv app/build/app/outputs/flutter-apk/app-release.apk app/build/app/outputs/flutter-apk/offline-dictation.apk
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: app/build/app/outputs/flutter-apk/*.apk
+          path: app/build/app/outputs/flutter-apk/offline-dictation.apk
 
   build-windows:
     runs-on: windows-latest
@@ -143,16 +146,112 @@ jobs:
           if (Test-Path "target\release\dictate.exe") {
             Copy-Item "target\release\dictate.exe" "$out\dictate.exe"
           }
-          Compress-Archive -Path "$out\*" -DestinationPath "system-dictation-windows-x64.zip" -Force
+          Compress-Archive -Path "$out\*" -DestinationPath "offline-dictation-windows-x64.zip" -Force
 
-      - name: Upload Windows artifact
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          & $iscc "installer\windows.iss"
+
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: windows-zip
-          path: system-dictation-windows-x64.zip
+          path: |
+            offline-dictation-windows-x64.zip
+            offline-dictation-windows-x64-setup.exe
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.9'
+          channel: stable
+          cache: true
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-linux-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Build Rust core for Linux
+        run: cargo build --release
+
+      - name: Flutter pub get
+        working-directory: app
+        run: flutter pub get
+
+      - name: Build Linux app
+        working-directory: app
+        run: flutter build linux --release
+
+      - name: Place native library
+        run: |
+          cp target/release/libdictation.so app/build/linux/x64/release/bundle/lib/ 2>/dev/null || true
+
+      - name: Package .deb
+        run: |
+          set -e
+          APP=offline-dictation
+          VER=0.4.0
+          BUNDLE=app/build/linux/x64/release/bundle
+          STAGE=/tmp/${APP}_${VER}_amd64
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/DEBIAN"
+          mkdir -p "$STAGE/opt/$APP"
+          mkdir -p "$STAGE/usr/bin"
+          mkdir -p "$STAGE/usr/share/applications"
+          mkdir -p "$STAGE/usr/share/icons/hicolor/256x256/apps"
+          cp -r "$BUNDLE"/* "$STAGE/opt/$APP/"
+          printf '#!/bin/sh\nexec /opt/%s/system_dictation "$@"\n' "$APP" > "$STAGE/usr/bin/$APP"
+          chmod 755 "$STAGE/usr/bin/$APP"
+          cat > "$STAGE/DEBIAN/control" <<EOF
+          Package: $APP
+          Version: $VER
+          Section: utils
+          Priority: optional
+          Architecture: amd64
+          Maintainer: saleh-movahedi
+          Description: Offline speech-to-text dictation
+          EOF
+          cat > "$STAGE/usr/share/applications/$APP.desktop" <<EOF
+          [Desktop Entry]
+          Name=Offline Dictation
+          Exec=$APP
+          Icon=$APP
+          Type=Application
+          Categories=Utility;Audio;
+          EOF
+          if command -v convert >/dev/null 2>&1; then
+            convert app/windows/runner/resources/app_icon.ico -resize 256x256 "$STAGE/usr/share/icons/hicolor/256x256/apps/$APP.png" || true
+          fi
+          dpkg-deb --build "$STAGE" offline-dictation-linux-amd64.deb
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-deb
+          path: offline-dictation-linux-amd64.deb
 
   release:
-    needs: [build-android, build-windows]
+    needs: [build-android, build-windows, build-linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -168,6 +267,12 @@ jobs:
         with:
           name: windows-zip
           path: ./artifacts/windows
+
+      - name: Download Linux artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-deb
+          path: ./artifacts/linux
 
       - name: Determine tag
         id: tag
@@ -186,6 +291,8 @@ jobs:
           files: |
             ./artifacts/android/*.apk
             ./artifacts/windows/*.zip
+            ./artifacts/windows/*.exe
+            ./artifacts/linux/*.deb
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

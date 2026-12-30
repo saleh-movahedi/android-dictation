@@ -87,9 +87,11 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/debug-info
+      - run: mv build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/offline-dictation.apk
+        working-directory: app
 
       - name: Upload APK
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: system-dictation-android-apk
           path: app/build/app/outputs/flutter-apk/*.apk
