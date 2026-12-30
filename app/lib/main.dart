@@ -1570,6 +1570,12 @@ class AboutView extends StatelessWidget {
                   url: 'https://wa.me/saleh.movahedi',
                   onTap: _open,
                 ),
+                _ContactTile(
+                  icon: Icons.system_update_alt,
+                  label: 'آخرین نسخه (GitHub Releases)',
+                  url: 'https://github.com/saleh-movahedi/android-dictation/releases/latest',
+                  onTap: _open,
+                ),
               ],
             ),
           ),

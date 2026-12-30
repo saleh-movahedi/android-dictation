@@ -20,5 +20,11 @@ tinyasr = { path = "vendor/tinyasr" }
 jni = { version = "0.21", default-features = false }
 
 [profile.release]
-opt-level = 3
+opt-level = "z"
 lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.release.package."*"]
+opt-level = "z"
