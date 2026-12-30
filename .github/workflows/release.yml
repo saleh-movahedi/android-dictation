@@ -277,6 +277,12 @@ jobs:
           name: linux-deb
           path: ./artifacts/linux
 
+      - name: Collect installer exe
+        run: |
+          find ./artifacts -type f -name '*.exe' -print
+          find ./artifacts -type f -name '*.exe' -exec cp {} ./artifacts/windows/ \;
+          ls -R ./artifacts/windows
+
       - name: Determine tag
         id: tag
         run: |
