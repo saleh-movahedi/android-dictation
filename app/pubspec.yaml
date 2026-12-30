@@ -1,7 +1,7 @@
 name: system_dictation
 description: "Offline speech-to-text dictation on tinyasr."
 publish_to: 'none'
-version: 0.4.0+17
+version: 0.4.0+18
 
 environment:
   sdk: ^3.10.8
@@ -13,6 +13,7 @@ dependencies:
   record: ^6.2.1
   path_provider: ^2.1.5
   window_manager: ^0.4.3
+  url_launcher: ^6.3.2
 
 dev_dependencies:
   flutter_test:

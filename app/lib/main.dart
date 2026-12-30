@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'api.dart';
@@ -160,7 +161,7 @@ class DictationApp extends StatelessWidget {
       snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
     );
     return MaterialApp(
-      title: 'دیکته',
+      title: 'Samim Offline Dictation',
       debugShowCheckedModeBanner: false,
       theme: theme,
       builder: (context, child) =>
@@ -193,7 +194,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   bool get _isCollapsed => _collapsed;
-  static const _titles = ['دیکته', 'زبان‌ها', 'تاریخچه', 'تنظیمات'];
+  static const _titles = ['دیکته', 'زبان‌ها', 'تاریخچه', 'تنظیمات', 'درباره'];
   static const _destinations = [
     NavigationRailDestination(
       icon: Icon(Icons.mic_none),
@@ -212,6 +213,11 @@ class _HomePageState extends State<HomePage> {
     NavigationRailDestination(
       icon: Icon(Icons.tune),
       label: Text('تنظیمات'),
+    ),
+    NavigationRailDestination(
+      icon: Icon(Icons.info_outline),
+      selectedIcon: Icon(Icons.info),
+      label: Text('درباره'),
     ),
   ];
   static const _drawerDestinations = [
@@ -233,6 +239,11 @@ class _HomePageState extends State<HomePage> {
       icon: Icon(Icons.tune),
       label: Text('تنظیمات'),
     ),
+    NavigationDrawerDestination(
+      icon: Icon(Icons.info_outline),
+      selectedIcon: Icon(Icons.info),
+      label: Text('درباره'),
+    ),
   ];
 
   @override
@@ -251,6 +262,7 @@ class _HomePageState extends State<HomePage> {
             onEdit: () => setState(() => _index = 0),
           ),
           SettingsView(controller: controller),
+          AboutView(controller: controller),
         ];
         final narrow = MediaQuery.sizeOf(context).width < 680;
         if (narrow) {
@@ -402,6 +414,9 @@ class _DictateViewState extends State<DictateView> {
   final FocusNode _fieldFocus = FocusNode();
   String _applied = '';
   bool _applying = false;
+  final List<String> _undoStack = <String>[];
+  final List<String> _redoStack = <String>[];
+  String _lastUndoText = '';
 
   DictationController get c => widget.controller;
 
@@ -411,6 +426,7 @@ class _DictateViewState extends State<DictateView> {
     c.addListener(_sync);
     _text.addListener(_onTextValueChanged);
     _fieldFocus.onKeyEvent = _handleArrowKey;
+    _lastUndoText = _text.text;
     _apply(force: true);
   }
 
@@ -455,6 +471,9 @@ class _DictateViewState extends State<DictateView> {
   }
 
   void _clear() {
+    _undoStack.add(_lastUndoText);
+    _redoStack.clear();
+    _lastUndoText = '';
     _applied = '';
     _applying = true;
     try {
@@ -465,7 +484,80 @@ class _DictateViewState extends State<DictateView> {
     c.clearText();
   }
 
+  Future<void> _pasteFromClipboard() async {
+    if (_text.text != _lastUndoText) {
+      _undoStack.add(_lastUndoText);
+      _redoStack.clear();
+      _lastUndoText = _text.text;
+    }
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final clip = data?.text ?? '';
+    if (clip.isEmpty) return;
+    final value = _text.value;
+    final text = value.text;
+    final sel = value.selection.isValid
+        ? value.selection
+        : TextSelection.collapsed(offset: text.length);
+    final start = sel.start.clamp(0, text.length);
+    final end = sel.end.clamp(0, text.length);
+    final newText = text.replaceRange(start, end, clip);
+    final newOffset = start + clip.length;
+    _applying = true;
+    try {
+      _text.value = TextEditingValue(
+        text: newText,
+        selection: TextSelection.collapsed(offset: newOffset),
+      );
+    } finally {
+      _applying = false;
+    }
+    _applied = newText;
+    _lastUndoText = newText;
+    c.editText(newText);
+  }
+
+  void _undo() {
+    if (_undoStack.isEmpty) return;
+    final prev = _undoStack.removeLast();
+    _redoStack.add(_lastUndoText);
+    _applying = true;
+    try {
+      _text.value = TextEditingValue(
+        text: prev,
+        selection: TextSelection.collapsed(offset: prev.length),
+      );
+    } finally {
+      _applying = false;
+    }
+    _lastUndoText = prev;
+    _applied = prev;
+    c.editText(prev);
+  }
+
+  void _redo() {
+    if (_redoStack.isEmpty) return;
+    final next = _redoStack.removeLast();
+    _undoStack.add(_lastUndoText);
+    _applying = true;
+    try {
+      _text.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: next.length),
+      );
+    } finally {
+      _applying = false;
+    }
+    _lastUndoText = next;
+    _applied = next;
+    c.editText(next);
+  }
+
   void _onEdited(String value) {
+    if (value != _lastUndoText) {
+      _undoStack.add(_lastUndoText);
+      _redoStack.clear();
+      _lastUndoText = value;
+    }
     _applied = value;
     c.editText(value);
   }
@@ -476,6 +568,28 @@ class _DictateViewState extends State<DictateView> {
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
+    final ctrl = HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isMetaPressed;
+    // Ctrl+Z undoes the last text change.
+    if (ctrl && key == LogicalKeyboardKey.keyZ &&
+        !HardwareKeyboard.instance.isShiftPressed) {
+      _undo();
+      return KeyEventResult.handled;
+    }
+    // Ctrl+Y (or Ctrl+Shift+Z) redoes.
+    if (ctrl &&
+        (key == LogicalKeyboardKey.keyY ||
+            (key == LogicalKeyboardKey.keyZ &&
+                HardwareKeyboard.instance.isShiftPressed))) {
+      _redo();
+      return KeyEventResult.handled;
+    }
+    // Shift+Insert pastes the clipboard at the cursor.
+    if (key == LogicalKeyboardKey.insert &&
+        (HardwareKeyboard.instance.isShiftPressed)) {
+      unawaited(_pasteFromClipboard());
+      return KeyEventResult.handled;
+    }
     if (key != LogicalKeyboardKey.arrowLeft &&
         key != LogicalKeyboardKey.arrowRight) {
       return KeyEventResult.ignored;
@@ -591,7 +705,7 @@ class _DictateViewState extends State<DictateView> {
             Row(
               children: [
                 const Expanded(
-                  child: Text('دیکتهٔ آفلاین',
+                  child: Text('دیکته آفلاین صمیم',
                       style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
                 ),
                 _Chip(
@@ -1400,6 +1514,92 @@ class _AndroidKeyboardCardState extends State<AndroidKeyboardCard> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class AboutView extends StatelessWidget {
+  final DictationController controller;
+  const AboutView({super.key, required this.controller});
+
+  Future<void> _open(String url) async {
+    final uri = Uri.parse(url);
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(28, 22, 28, 28),
+      children: [
+        const Text('درباره',
+            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 18),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'این نرم‌افزار توسط صالح موحدی فعال حوزه نرم‌افزار و با الهام از موتور پردازش صوت به متن ارائه شده توسط تیم تلگرام ساخته شده است.',
+                  style: TextStyle(height: 1.9, fontSize: 14),
+                  textAlign: TextAlign.right,
+                ),
+                const SizedBox(height: 18),
+                const Text('راه‌های ارتباطی',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 10),
+                _ContactTile(
+                  icon: Icons.telegram,
+                  label: 'تلگرام',
+                  url: 'https://t.me/smvhd',
+                  onTap: _open,
+                ),
+                _ContactTile(
+                  icon: Icons.chat,
+                  label: 'پیام‌رسان بله',
+                  url: 'https://ble.ir/smvhd',
+                  onTap: _open,
+                ),
+                _ContactTile(
+                  icon: Icons.phone,
+                  label: 'واتساپ',
+                  url: 'https://wa.me/saleh.movahedi',
+                  onTap: _open,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ContactTile extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String url;
+  final Future<void> Function(String) onTap;
+  const _ContactTile({
+    required this.icon,
+    required this.label,
+    required this.url,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: Icon(icon, color: const Color(0xFF2DD4A7)),
+      title: Text(label),
+      subtitle: Text(url,
+          style: const TextStyle(fontSize: 12, color: Color(0xFF8C99A8))),
+      trailing: const Icon(Icons.open_in_new, size: 18),
+      onTap: () => onTap(url),
     );
   }
 }
