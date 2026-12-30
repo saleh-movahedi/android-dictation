@@ -161,7 +161,7 @@ class DictationApp extends StatelessWidget {
       snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
     );
     return MaterialApp(
-      title: 'Samim Offline Dictation',
+      title: 'دیکته آفلاین',
       debugShowCheckedModeBanner: false,
       theme: theme,
       builder: (context, child) =>
