@@ -198,6 +198,9 @@ jobs:
         working-directory: app
         run: flutter pub get
 
+      - name: Install Linux build deps
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libblkid-dev liblzma-dev pkg-config
+
       - name: Build Linux app
         working-directory: app
         run: flutter build linux --release
