@@ -1,3 +1,3 @@
 /// App version, kept in sync with pubspec.yaml.
-const appVersion = '0.4.0';
-const appBuild = 19;
+const appVersion = '0.4.1';
+const appBuild = 20;
